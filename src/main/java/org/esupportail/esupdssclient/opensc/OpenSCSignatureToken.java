@@ -24,10 +24,8 @@ import java.io.*;
 import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.cert.CertificateEncodingException;
-import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,8 +39,6 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     private static final Logger logger = LoggerFactory.getLogger(OpenSCSignatureToken.class);
     private static final Pattern OPENSC_HEX_ID_PATTERN = Pattern.compile("\\(\\s*0x([0-9a-fA-F:\\s]+)\\s*\\)");
     private static final Pattern OPENSC_DIRECT_HEX_ID_PATTERN = Pattern.compile("^0x([0-9a-fA-F:]+)$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern OPENSC_PIN_ARGUMENT_PATTERN = Pattern.compile("(?i)(\\s(?:-p|--pin)\\s+)([^\\s]+)");
-    private static final Pattern OPENSC_PIN_EQUALS_ARGUMENT_PATTERN = Pattern.compile("(?i)(\\s--pin=)([^\\s]+)");
     private final KeyStore.PasswordProtection passwordProtection;
     private String module = "";
     private String slot = "";
@@ -51,7 +47,7 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     public OpenSCSignatureToken(KeyStore.PasswordProtection passwordProtection) {
         this.passwordProtection = passwordProtection;
             if(StringUtils.isNotBlank(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_module"))) {
-            this.module += " --module " + EsupDSSClientLauncher.getProperties().getProperty("opensc_command_module");
+            this.module += " --module " + OpenSCCommand.quote(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_module"));
         }
         detectSlot();
     }
@@ -117,7 +113,7 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
             File toSignFile = new File(tmpDir + "/toSign");
             FileUtils.copyInputStreamToFile(inputStream, toSignFile);
             File signedFile = new File(tmpDir + "/signed");
-            String command = MessageFormat.format(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_sign"), getId(), password, toSignFile.getAbsolutePath(), signedFile.getAbsolutePath());
+            String command = OpenSCCommand.format(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_sign"), getId(), password, toSignFile.getAbsolutePath(), signedFile.getAbsolutePath());
             launchProcess(command + module + slot);
             SignatureValue value = new SignatureValue();
             value.setAlgorithm(signatureAlgorithm);
@@ -179,7 +175,7 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     }
 
     private byte[] readCertificate(String id) {
-        String command = MessageFormat.format(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_get_key"), id);
+        String command = OpenSCCommand.format(EsupDSSClientLauncher.getProperties().getProperty("opensc_command_get_key"), id);
         logger.debug("OpenSC>>>Executing getKey command: {}{}{}", command, module, slot);
         return launchProcess(command + module + slot);
     }
@@ -409,24 +405,14 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     public byte[] launchProcess(String command, boolean logError) throws DSSException {
         Process process = null;
         try {
-            ProcessBuilder processBuilder = new ProcessBuilder();
-            if(SystemUtils.IS_OS_WINDOWS) {
-                String openscPath = EsupDSSClientLauncher.getProperties().getProperty("opensc_path_windows");
-                String[] commandParts = command.split(" ", 2);
-                String fullCommand = "\"" + openscPath + "\\" + commandParts[0] + "\"";
-                if (commandParts.length == 2) {
-                    fullCommand += " " + commandParts[1];
-                }
-                logger.debug("OpenSC>>>Full command: {}", maskSensitiveCommand(fullCommand));
-                // With /S, cmd strips the outer quotes and preserves the executable's quotes.
-                processBuilder.command("cmd.exe", "/D", "/S", "/C", "\"" + fullCommand + "\"");
-                Map<String, String> envs = processBuilder.environment();
-                envs.put("Path", openscPath + ";" + System.getenv("Path"));
-            } else {
-                String openscPathLinux = EsupDSSClientLauncher.getProperties().getProperty("opensc_path_linux");
-                String fullCommand = (StringUtils.isNotBlank(openscPathLinux) ? openscPathLinux + "/" : "") + command;
-                logger.debug("OpenSC>>>Full command: {}", maskSensitiveCommand(fullCommand));
-                processBuilder.command("bash", "-c", fullCommand);
+            String openscPath = EsupDSSClientLauncher.getProperties().getProperty(
+                    SystemUtils.IS_OS_WINDOWS ? "opensc_path_windows" : "opensc_path_linux");
+            List<String> arguments = OpenSCCommand.arguments(command, openscPath, SystemUtils.IS_OS_WINDOWS);
+            logger.debug("OpenSC>>>Full command: {}", maskSensitiveCommand(command));
+            ProcessBuilder processBuilder = new ProcessBuilder(arguments);
+            if (SystemUtils.IS_OS_WINDOWS && StringUtils.isNotBlank(openscPath)) {
+                String path = processBuilder.environment().getOrDefault("Path", "");
+                processBuilder.environment().put("Path", openscPath + ";" + path);
             }
 
             processBuilder.redirectErrorStream(false);
@@ -474,12 +460,28 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
         if (StringUtils.isBlank(command)) {
             return command;
         }
-        String maskedCommand = OPENSC_PIN_ARGUMENT_PATTERN.matcher(command).replaceAll("$1******");
-        return OPENSC_PIN_EQUALS_ARGUMENT_PATTERN.matcher(maskedCommand).replaceAll("$1******");
+        List<String> arguments = OpenSCCommand.split(command);
+        boolean pinNext = false;
+        for (int i = 0; i < arguments.size(); i++) {
+            String argument = arguments.get(i);
+            if (pinNext) {
+                arguments.set(i, "******");
+                pinNext = false;
+            } else if ("-p".equalsIgnoreCase(argument) || "--pin".equalsIgnoreCase(argument)) {
+                pinNext = true;
+            } else if (argument.regionMatches(true, 0, "--pin=", 0, 6)) {
+                arguments.set(i, "--pin=******");
+            }
+        }
+        return arguments.stream().map(OpenSCCommand::quote)
+                .collect(java.util.stream.Collectors.joining(" "));
     }
 
     private static boolean isBinaryOutputCommand(String command) {
-        return StringUtils.contains(command, " -r ") && StringUtils.contains(command, "--type cert");
+        List<String> arguments = OpenSCCommand.split(command);
+        int typeIndex = arguments.indexOf("--type");
+        return arguments.contains("-r") && typeIndex >= 0
+                && typeIndex + 1 < arguments.size() && "cert".equals(arguments.get(typeIndex + 1));
     }
 
 }
