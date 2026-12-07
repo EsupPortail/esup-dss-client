@@ -411,11 +411,17 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
         try {
             ProcessBuilder processBuilder = new ProcessBuilder();
             if(SystemUtils.IS_OS_WINDOWS) {
-                String fullCommand = EsupDSSClientLauncher.getProperties().getProperty("opensc_path_windows") + "\\" + command;
+                String openscPath = EsupDSSClientLauncher.getProperties().getProperty("opensc_path_windows");
+                String[] commandParts = command.split(" ", 2);
+                String fullCommand = "\"" + openscPath + "\\" + commandParts[0] + "\"";
+                if (commandParts.length == 2) {
+                    fullCommand += " " + commandParts[1];
+                }
                 logger.debug("OpenSC>>>Full command: {}", maskSensitiveCommand(fullCommand));
-                processBuilder.command("cmd", "/C", fullCommand);
+                // With /S, cmd strips the outer quotes and preserves the executable's quotes.
+                processBuilder.command("cmd.exe", "/D", "/S", "/C", "\"" + fullCommand + "\"");
                 Map<String, String> envs = processBuilder.environment();
-                envs.put("Path", EsupDSSClientLauncher.getProperties().getProperty("opensc_path_windows") + ";" + System.getenv("Path"));
+                envs.put("Path", openscPath + ";" + System.getenv("Path"));
             } else {
                 String openscPathLinux = EsupDSSClientLauncher.getProperties().getProperty("opensc_path_linux");
                 String fullCommand = (StringUtils.isNotBlank(openscPathLinux) ? openscPathLinux + "/" : "") + command;
