@@ -67,7 +67,6 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	private volatile boolean authenticated;
 	private volatile int reconnectAttempt;
 	private volatile DssClientConnectionManager.ConnectionStatus connectionFailureStatus;
-	private boolean handshakeFailureNotified;
 
 	DssClientWebSocketService(EsupDSSClientAPI api, DssClientAssociation association, StandaloneUIDisplay uiDisplay,
 			DssClientSigningCoordinator signingCoordinator,
@@ -133,14 +132,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 		connectionFailureStatus = logConnectionFailure(error);
 		statusListener.accept(connectionFailureStatus);
-		if (connectionFailureStatus != DssClientConnectionManager.ConnectionStatus.DISCONNECTED
-				&& !handshakeFailureNotified) {
-			handshakeFailureNotified = true;
-			showInformation("Connexion WebSocket impossible",
-					association.getAssociatedUrl() + "\n\n" + connectionFailureStatus.getLabel()
-							+ "\n" + connectionFailureStatus.getHelp()
-							+ "\nLes tentatives de connexion continueront automatiquement.");
-		}
+		// Connection failures stay silent; diagnostics are available in the association dialog and logs.
+
 	}
 
 	DssClientConnectionManager.ConnectionStatus logConnectionFailure(Throwable error) {
@@ -201,7 +194,6 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 		this.webSocket = webSocket;
 		connectionFailureStatus = null;
-		handshakeFailureNotified = false;
 		incomingText.setLength(0);
 		authenticated = false;
 		logger.info("DSS client WebSocket opened for device {}", maskDeviceId(association.getDeviceId()));

@@ -31,7 +31,7 @@ import static org.mockito.Mockito.*;
 public class DssClientWebSocketServiceTest {
 
 	@Test
-	public void warnsUserOnceForRepeatedUpgradeRefusalsAndRecoversOnOpen() throws Exception {
+	public void repeatedUpgradeRefusalsStaySilentAndRecoverOnOpen() throws Exception {
 		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device-id");
 		DssClientWebSocketService service = spy(context.service);
 		doNothing().when(service).showInformation(anyString(), anyString());
@@ -46,7 +46,7 @@ public class DssClientWebSocketServiceTest {
 			service.handleConnectionFailure(failure);
 			assertEquals(DssClientConnectionManager.ConnectionStatus.WEBSOCKET_CONFIGURATION_ERROR,
 					context.statuses.get(context.statuses.size() - 1));
-			verify(service).showInformation(eq("Connexion WebSocket impossible"), contains("reverse proxy"));
+			verify(service, never()).showInformation(anyString(), anyString());
 			service.onOpen(context.webSocket);
 			assertEquals(DssClientConnectionManager.ConnectionStatus.CONNECTING,
 					context.statuses.get(context.statuses.size() - 1));
