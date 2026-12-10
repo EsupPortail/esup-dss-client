@@ -106,11 +106,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				.whenComplete((socket, error) -> {
 					connecting = false;
 					if (error != null) {
-						logger.warn("Unable to connect DSS client WebSocket {} for device {}: {}",
-								association.getWebsocketUrl(), maskDeviceId(association.getDeviceId()),
-								error.getMessage(), error);
+						logConnectionFailure(error);
 						statusListener.accept(DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
-						logHandshakeFailure(error);
 						scheduleReconnect();
 					} else if (stopped) {
 						socket.sendClose(WebSocket.NORMAL_CLOSURE, "shutdown");
@@ -129,19 +126,22 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		return origin.toString();
 	}
 
-	private void logHandshakeFailure(Throwable error) {
+	void logConnectionFailure(Throwable error) {
 		Throwable current = error;
 		while (current != null) {
 			if (current instanceof WebSocketHandshakeException handshakeException) {
 				HttpResponse<?> response = handshakeException.getResponse();
 				if (response != null) {
-					logger.warn("DSS client WebSocket handshake HTTP response: status={}, uri={}, headers={}",
-							response.statusCode(), response.uri(), response.headers().map());
+					logger.warn("DSS client WebSocket connection refused: HTTP {} at {} for device {}",
+							response.statusCode(), response.uri(), maskDeviceId(association.getDeviceId()));
+					logger.debug("DSS client WebSocket handshake HTTP response headers: {}", response.headers().map());
 				}
 				return;
 			}
 			current = current.getCause();
 		}
+		logger.warn("Unable to connect DSS client WebSocket {} for device {}: {}",
+				association.getWebsocketUrl(), maskDeviceId(association.getDeviceId()), error.getMessage(), error);
 	}
 
 	public synchronized void stop() {

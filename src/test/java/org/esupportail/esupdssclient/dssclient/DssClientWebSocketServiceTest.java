@@ -31,6 +31,35 @@ import static org.mockito.Mockito.*;
 public class DssClientWebSocketServiceTest {
 
 	@Test
+	public void logsHandshakeRefusalWithoutStackTrace() throws Exception {
+		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device-id");
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+				org.slf4j.LoggerFactory.getLogger(DssClientWebSocketService.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+				new ch.qos.logback.core.read.ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			java.net.http.HttpResponse<?> response = mock(java.net.http.HttpResponse.class);
+			when(response.statusCode()).thenReturn(401);
+			when(response.uri()).thenReturn(java.net.URI.create("https://signature.example.org/ws"));
+			when(response.headers()).thenReturn(java.net.http.HttpHeaders.of(java.util.Map.of(), (name, value) -> true));
+			context.service.logConnectionFailure(new java.util.concurrent.CompletionException(
+					new java.net.http.WebSocketHandshakeException(response)));
+
+			List<ch.qos.logback.classic.spi.ILoggingEvent> warnings = appender.list.stream()
+					.filter(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN).toList();
+			assertEquals(1, warnings.size());
+			assertTrue(warnings.get(0).getFormattedMessage().contains("HTTP 401"));
+			org.junit.Assert.assertNull(warnings.get(0).getThrowableProxy());
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+			context.service.stop();
+		}
+	}
+
+	@Test
 	public void parsesSingleDataToSign() {
 		JsonObject message = JsonParser.parseString("{\"dataToSign\":\"cHJlbWllcg==\"}").getAsJsonObject();
 
