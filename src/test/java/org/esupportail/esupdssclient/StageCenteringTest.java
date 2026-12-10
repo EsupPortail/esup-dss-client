@@ -1,0 +1,95 @@
+package org.esupportail.esupdssclient;
+
+import javafx.application.Platform;
+import javafx.geometry.Rectangle2D;
+import javafx.scene.Scene;
+import javafx.scene.layout.StackPane;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+import java.awt.GraphicsEnvironment;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeFalse;
+
+public class StageCenteringTest {
+
+	@BeforeClass
+	public static void startJavaFx() throws Exception {
+		assumeFalse("Requires a display (run with xvfb-run on CI)", GraphicsEnvironment.isHeadless());
+		CountDownLatch ready = new CountDownLatch(1);
+		try {
+			Platform.startup(ready::countDown);
+		} catch (IllegalStateException alreadyStarted) {
+			Platform.runLater(ready::countDown);
+		}
+		assertTrue(ready.await(15, TimeUnit.SECONDS));
+		Platform.setImplicitExit(false);
+	}
+
+	@Test
+	public void centersAnOffScreenWindowAfterShowing() throws Exception {
+		onFxThread(() -> {
+			Stage stage = newStage();
+			try {
+				stage.setX(-10000);
+				stage.setY(-10000);
+				stage.setOnShown(event -> StageCentering.centerOnPointerScreen(stage));
+				stage.show();
+				assertVisible(stage);
+			} finally {
+				stage.close();
+			}
+		});
+	}
+
+	@Test
+	public void rescuesAReusedWindowAndPreservesAVisiblePosition() throws Exception {
+		onFxThread(() -> {
+			Stage stage = newStage();
+			try {
+				stage.show();
+				stage.setX(100000);
+				stage.setY(100000);
+				StageCentering.ensureVisible(stage);
+				assertVisible(stage);
+				double x = stage.getX();
+				double y = stage.getY();
+				StageCentering.ensureVisible(stage);
+				assertEquals(x, stage.getX(), 0.01);
+				assertEquals(y, stage.getY(), 0.01);
+				stage.hide();
+				stage.setX(-10000);
+				stage.show();
+				StageCentering.ensureVisible(stage);
+				assertVisible(stage);
+			} finally {
+				stage.close();
+			}
+		});
+	}
+
+	private static Stage newStage() {
+		Stage stage = new Stage();
+		stage.setScene(new Scene(new StackPane(), 300, 200));
+		return stage;
+	}
+
+	private static void assertVisible(Stage stage) {
+		assertTrue("Window must fit in the visible bounds of a screen", Screen.getScreens().stream().anyMatch(screen -> {
+			Rectangle2D bounds = screen.getVisualBounds();
+			return bounds.contains(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight());
+		}));
+	}
+
+	private static void onFxThread(Runnable action) throws Exception {
+		FutureTask<Void> task = new FutureTask<>(action, null);
+		Platform.runLater(task);
+		task.get(15, TimeUnit.SECONDS);
+	}
+}

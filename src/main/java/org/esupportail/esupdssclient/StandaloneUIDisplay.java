@@ -15,12 +15,20 @@ package org.esupportail.esupdssclient;
 
 import eu.europa.esig.dss.token.PasswordInputCallback;
 import javafx.application.Platform;
+import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
-import javafx.geometry.Rectangle2D;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressIndicator;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
-import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback;
@@ -36,9 +44,11 @@ import org.esupportail.esupdssclient.view.core.UIOperation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.awt.*;
 import java.io.File;
 import java.util.ResourceBundle;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Implementation of {@link UIDisplay} used for standalone mode.
@@ -48,111 +58,87 @@ import java.util.ResourceBundle;
 public class StandaloneUIDisplay implements UIDisplay {
 
 	private static final Logger logger = LoggerFactory.getLogger(StandaloneUIDisplay.class.getName());
+	private static final double DSS_CLIENT_SIGNING_WIDTH = 700;
+	private static final double DSS_CLIENT_SIGNING_HEIGHT = 500;
 
 	private Stage blockingStage;
 	private Stage nonBlockingStage;
+	private BorderPane blockingContainer;
+	private BorderPane nonBlockingContainer;
 	private UIOperation<?> currentBlockingOperation;
 	private OperationFactory operationFactory;
+	private volatile boolean dssClientSigningSessionActive;
+	private volatile DssClientSigningStep dssClientSigningStep;
 	
 	public StandaloneUIDisplay() {
-		this.blockingStage = createStage(true, null);
-		this.nonBlockingStage = createStage(false, null);
+		this.blockingContainer = new BorderPane();
+		this.nonBlockingContainer = new BorderPane();
+		this.blockingStage = createStage(true, null, blockingContainer);
+		this.nonBlockingStage = createStage(false, null, nonBlockingContainer);
 	}
 
 	private void display(Parent panel, boolean blockingOperation) {
 		logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
 		Platform.runLater(() -> {
-			Stage stage = (blockingOperation) ? blockingStage : nonBlockingStage;
+			boolean useBlockingWindow = blockingOperation || dssClientSigningSessionActive;
+			Stage stage = useBlockingWindow ? blockingStage : nonBlockingStage;
+			BorderPane container = useBlockingWindow ? blockingContainer : nonBlockingContainer;
 			logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
-			if (!stage.isShowing()) {
-				if(blockingOperation) {
-					stage = blockingStage = createStage(true, null);
-				} else {
-					stage = nonBlockingStage = createStage(false, null);
-				}
-				logger.info("Loading ui " + panel + " is a new Stage " + stage);
-			} else {
-				logger.info("Stage still showing, display " + panel);
+			logger.info("Loading ui " + panel + " in Stage " + stage);
+			if (dssClientSigningSessionActive) {
+				configureDssClientPrimaryAction(panel);
 			}
-			final Scene scene = new Scene(panel);
-			scene.getStylesheets().add(this.getClass().getResource("/styles/esupdssclient.css").toString());
-			stage.setScene(scene);
+			container.setCenter(panel);
 			stage.setTitle(StageHelper.getInstance().getTitle());
-			Stage finalStage = stage;
-			stage.setOnShown(event -> centerOnCurrentScreen(finalStage));
+			configureDefaultCloseRequest(stage, useBlockingWindow);
+			if (!dssClientSigningSessionActive) {
+				stage.sizeToScene();
+			}
 			stage.show();
+			StageCentering.ensureVisible(stage);
+			stage.toFront();
 			StageHelper.getInstance().setTitle("", null);
 		});
 	}
 
-	private void centerOnCurrentScreen(Stage stage) {
-		try {
-			Screen currentScreen = Screen.getPrimary();
-			if (!GraphicsEnvironment.isHeadless()) {
-				PointerInfo pointerInfo = MouseInfo.getPointerInfo();
-				if (pointerInfo != null) {
-					// AWT gives physical pixels, JavaFX uses scaled units: try both
-					double px = pointerInfo.getLocation().getX();
-					double py = pointerInfo.getLocation().getY();
-					Screen found = null;
-					for (Screen screen : Screen.getScreens()) {
-						Rectangle2D b = screen.getBounds();
-						double sx = screen.getOutputScaleX();
-						double sy = screen.getOutputScaleY();
-						if (b.contains(px / sx, py / sy) || b.contains(px, py)) {
-							found = screen;
-							break;
-						}
-					}
-					if (found != null) {
-						currentScreen = found;
-					}
-				}
-			}
-			Rectangle2D area = currentScreen.getVisualBounds();
-			double w = stage.getWidth();
-			double h = stage.getHeight();
-			if (Double.isNaN(w) || Double.isNaN(h)) {
-				return;
-			}
-			double x = area.getMinX() + (area.getWidth() - w) / 2;
-			double y = area.getMinY() + (area.getHeight() - h) / 2;
-			// never let the window overflow the visible area
-			x = Math.max(area.getMinX(), Math.min(x, area.getMaxX() - w));
-			y = Math.max(area.getMinY(), Math.min(y, area.getMaxY() - h));
-			stage.setX(x);
-			stage.setY(y);
-		} catch (Exception e) {
-			logger.warn("Unable to center stage, using default position", e);
-		}
-	}
-
-	private Stage createStage(final boolean blockingStage, String title) {
+	private Stage createStage(final boolean blockingStage, String title, BorderPane container) {
 		final Stage newStage = new Stage();
 		newStage.setTitle(title);
 		newStage.setAlwaysOnTop(true);
-		newStage.setOnCloseRequest((e) -> {
-			logger.info("Closing stage " + newStage + " from " + Thread.currentThread().getName());
-			newStage.hide();
+		Scene scene = new Scene(container);
+		scene.getStylesheets().add(this.getClass().getResource("/styles/esupdssclient.css").toString());
+		newStage.setScene(scene);
+		configureDefaultCloseRequest(newStage, blockingStage);
+		newStage.setOnShown(new EventHandler<WindowEvent>() {
+			@Override
+			public void handle(WindowEvent event) {
+				StageCentering.centerOnPointerScreen(newStage);
+			}
+		});
+		return newStage;
+	}
+
+	private void configureDefaultCloseRequest(Stage stage, boolean blockingStage) {
+		stage.setOnCloseRequest((e) -> {
+			logger.info("Closing stage " + stage + " from " + Thread.currentThread().getName());
+			stage.hide();
 			e.consume();
 
 			if (blockingStage && (currentBlockingOperation != null)) {
 				currentBlockingOperation.signalUserCancel();
 			}
 		});
-		return newStage;
 	}
 
 	@Override
 	public void close(final boolean blockingOperation) {
+		if (dssClientSigningSessionActive) {
+			logger.info("Keep DSS client signing window open while its session is active");
+			return;
+		}
 		Platform.runLater(() -> {
 			Stage oldStage = (blockingOperation) ? blockingStage : nonBlockingStage;
-			logger.info("Hide stage " + oldStage + " and create new stage");
-			if(blockingOperation) {
-				blockingStage = createStage(true, null);
-			} else {
-				nonBlockingStage = createStage(false, null);
-			}
+			logger.info("Hide stage " + oldStage);
 			oldStage.hide();
 		});
 	}
@@ -160,6 +146,123 @@ public class StandaloneUIDisplay implements UIDisplay {
 	public <T> void displayAndWaitUIOperation(final UIOperation<T> operation) {
 		display(operation.getRoot(), true);
 		waitForUser(operation);
+	}
+
+	/**
+	 * Starts a WSS signing session. All subsequent DSS UI operations reuse the
+	 * blocking stage until {@link #finishDssClientSigningSession()} is called.
+	 */
+	public void startDssClientSigningSession() {
+		dssClientSigningSessionActive = true;
+		Platform.runLater(() -> {
+			blockingStage.setWidth(DSS_CLIENT_SIGNING_WIDTH);
+			blockingStage.setHeight(DSS_CLIENT_SIGNING_HEIGHT);
+			blockingStage.setResizable(false);
+		});
+		setDssClientSigningStep(DssClientSigningStep.CERTIFICATE);
+	}
+
+	public void setDssClientSigningStep(DssClientSigningStep step) {
+		dssClientSigningStep = step;
+		if (!dssClientSigningSessionActive) {
+			return;
+		}
+		Platform.runLater(() -> {
+			if (dssClientSigningSessionActive) {
+				blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
+			}
+		});
+	}
+
+	public void finishDssClientSigningSession() {
+		dssClientSigningSessionActive = false;
+		dssClientSigningStep = null;
+		Platform.runLater(() -> {
+			blockingContainer.setTop(null);
+			blockingContainer.setCenter(null);
+			blockingStage.hide();
+			blockingStage.setResizable(true);
+		});
+	}
+
+	private HBox createDssClientStepper(DssClientSigningStep currentStep) {
+		HBox stepper = new HBox(8);
+		stepper.setPadding(new Insets(12, 18, 8, 18));
+		stepper.setAlignment(Pos.CENTER_LEFT);
+		List<String> steps = List.of("1. Certificat", "2. Controle", "3. Signature");
+		for (int index = 0; index < steps.size(); index++) {
+			Label label = new Label(steps.get(index));
+			if (index + 1 == currentStep.getOrder()) {
+				label.setStyle("-fx-font-weight: bold; -fx-text-fill: #0d6efd;");
+			} else if (index + 1 < currentStep.getOrder()) {
+				label.setStyle("-fx-text-fill: #198754;");
+			} else {
+				label.setStyle("-fx-text-fill: #6c757d;");
+			}
+			stepper.getChildren().add(label);
+		}
+		return stepper;
+	}
+
+	private void configureDssClientPrimaryAction(Parent panel) {
+		if (!(panel instanceof BorderPane borderPane) || borderPane.getBottom() == null) {
+			return;
+		}
+		Button primaryAction = findPrimaryAction(borderPane.getBottom());
+		if (primaryAction == null) {
+			return;
+		}
+		primaryAction.setText(dssClientSigningStep.getButtonLabel());
+		primaryAction.getStyleClass().removeAll("btn-default", "btn-secondary", "btn-primary", "btn-danger", "btn-info");
+		if (!primaryAction.getStyleClass().contains("btn-success")) {
+			primaryAction.getStyleClass().add("btn-success");
+		}
+		if (primaryAction.getParent() instanceof HBox actions) {
+			actions.setAlignment(Pos.CENTER_RIGHT);
+			installDssClientProgressFeedback(primaryAction, actions);
+		}
+	}
+
+	private void installDssClientProgressFeedback(Button primaryAction, HBox actions) {
+		AtomicBoolean processing = new AtomicBoolean(false);
+		primaryAction.addEventFilter(ActionEvent.ACTION, event -> {
+			if (!processing.compareAndSet(false, true)) {
+				event.consume();
+				return;
+			}
+			if (!primaryAction.disableProperty().isBound()) {
+				primaryAction.setDisable(true);
+			}
+			ProgressIndicator progress = new ProgressIndicator();
+			progress.getStyleClass().add("dss-client-progress");
+			progress.setPrefSize(20, 20);
+			progress.setMinSize(20, 20);
+			progress.setMaxSize(20, 20);
+			progress.setAccessibleText("Traitement en cours");
+			int buttonIndex = actions.getChildren().indexOf(primaryAction);
+			if (buttonIndex >= 0) {
+				actions.getChildren().add(buttonIndex, progress);
+			}
+		});
+	}
+
+	private Button findPrimaryAction(Node node) {
+		if (node instanceof Button button && isDssClientPrimaryAction(button.getId())) {
+			return button;
+		}
+		if (node instanceof Parent parent) {
+			for (Node child : parent.getChildrenUnmodifiable()) {
+				Button button = findPrimaryAction(child);
+				if (button != null) {
+					return button;
+				}
+			}
+		}
+		return null;
+	}
+
+	private boolean isDssClientPrimaryAction(String buttonId) {
+		return "select".equals(buttonId) || "ok".equals(buttonId) || "store".equals(buttonId);
 	}
 
 	private <T> void waitForUser(UIOperation<T> operation) {
@@ -249,6 +352,86 @@ public class StandaloneUIDisplay implements UIDisplay {
 		fileChooser.setTitle(ResourceBundle.getBundle("bundles/api").getString("fileChooser.title.openResourceFile"));
 		fileChooser.getExtensionFilters().addAll(toJavaFXExtensionFilters(extensionFilters));
 		return fileChooser.showOpenDialog(blockingStage);
+	}
+
+	public boolean confirmDssClientSignature(String documentName, String origin) throws InterruptedException {
+		CountDownLatch latch = new CountDownLatch(1);
+		AtomicBoolean accepted = new AtomicBoolean(false);
+		AtomicBoolean completed = new AtomicBoolean(false);
+		Platform.runLater(() -> {
+			BorderPane root = new BorderPane();
+			root.setMinWidth(420);
+			VBox content = new VBox(12);
+			content.setPadding(new Insets(18));
+
+			Label header = new Label("Confirmer la signature electronique");
+			header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+			header.setWrapText(true);
+			Label document = new Label("Nom du document : " + (documentName == null ? "" : documentName));
+			document.setWrapText(true);
+			Label provenance = new Label("Provenance : " + (origin == null ? "esup-signature" : origin));
+			provenance.setWrapText(true);
+
+			Button cancel = new Button("Annuler");
+			Button confirm = new Button(DssClientSigningStep.CONFIRMATION.getButtonLabel());
+			cancel.getStyleClass().add("btn-secondary");
+			confirm.getStyleClass().add("btn-success");
+			cancel.setCancelButton(true);
+			confirm.setDefaultButton(true);
+			cancel.setOnAction(event -> finishDssClientConfirmation(false, accepted, completed, latch));
+			confirm.setOnAction(event -> finishDssClientConfirmation(true, accepted, completed, latch));
+
+			HBox actions = new HBox(10, cancel, confirm);
+			actions.getStyleClass().add("btn-container");
+			actions.setAlignment(Pos.CENTER_RIGHT);
+			installDssClientProgressFeedback(confirm, actions);
+			content.getChildren().addAll(header, document, provenance);
+			root.setCenter(content);
+			root.setBottom(actions);
+
+			blockingContainer.setCenter(root);
+			blockingStage.setTitle("Esup-DSS-Client");
+			blockingStage.setOnCloseRequest(event -> {
+				event.consume();
+				finishDssClientConfirmation(false, accepted, completed, latch);
+			});
+			if (!dssClientSigningSessionActive) {
+				blockingStage.sizeToScene();
+			}
+			blockingStage.show();
+			blockingStage.toFront();
+		});
+		latch.await();
+		return accepted.get();
+	}
+
+	private void finishDssClientConfirmation(boolean value, AtomicBoolean accepted, AtomicBoolean completed, CountDownLatch latch) {
+		if (completed.compareAndSet(false, true)) {
+			accepted.set(value);
+			latch.countDown();
+		}
+	}
+
+	public enum DssClientSigningStep {
+		CERTIFICATE(1, "Suivant"),
+		CONFIRMATION(2, "Suivant"),
+		SIGNATURE(3, "Terminer");
+
+		private final int order;
+		private final String buttonLabel;
+
+		DssClientSigningStep(int order, String buttonLabel) {
+			this.order = order;
+			this.buttonLabel = buttonLabel;
+		}
+
+		public int getOrder() {
+			return order;
+		}
+
+		public String getButtonLabel() {
+			return buttonLabel;
+		}
 	}
 	
 	private FileChooser.ExtensionFilter[] toJavaFXExtensionFilters(ExtensionFilter... extensionFilters) {

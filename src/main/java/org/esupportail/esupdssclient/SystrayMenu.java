@@ -20,11 +20,16 @@ import org.esupportail.esupdssclient.api.SystrayMenuItem;
 import org.esupportail.esupdssclient.api.flow.FutureOperationInvocation;
 import org.esupportail.esupdssclient.api.flow.OperationFactory;
 import org.esupportail.esupdssclient.api.flow.OperationResult;
+import org.esupportail.esupdssclient.dssclient.DssClientSetupDialog;
+import org.esupportail.esupdssclient.dssclient.DssClientConnectionManager;
 import org.esupportail.esupdssclient.systray.SystrayMenuInitializer;
+import org.esupportail.esupdssclient.systray.ConnectionStatusTrayIcons;
 import org.esupportail.esupdssclient.view.core.NonBlockingUIOperation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.EventQueue;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.util.List;
@@ -44,18 +49,21 @@ public class SystrayMenu {
 	}
 
 	private final boolean initialized;
+	private SystrayMenuInitializer activeInitializer;
 
-	public SystrayMenu(OperationFactory operationFactory, EsupDSSClientAPI api, UserPreferences prefs) {
+	public SystrayMenu(OperationFactory operationFactory, EsupDSSClientAPI api, UserPreferences prefs,
+			DssClientConnectionManager dssClientConnectionManager) {
 		logger.info("Starting systray menu");
 		final ResourceBundle resources = ResourceBundle.getBundle("bundles/api");
 
 		final List<SystrayMenuItem> extensionSystrayMenuItems = api.getExtensionSystrayMenuItems();
-		final SystrayMenuItem[] systrayMenuItems = new SystrayMenuItem[extensionSystrayMenuItems.size() + 2];
+		final SystrayMenuItem[] systrayMenuItems = new SystrayMenuItem[extensionSystrayMenuItems.size() + 3];
 
 		systrayMenuItems[0] = createAboutSystrayMenuItem(operationFactory, api, resources);
 		systrayMenuItems[1] = createPreferencesSystrayMenuItem(operationFactory, api, prefs, resources);
+		systrayMenuItems[2] = createDssClientAssociationSystrayMenuItem(api, prefs, dssClientConnectionManager, resources);
 
-		int i = 2;
+		int i = 3;
 		for(final SystrayMenuItem systrayMenuItem : extensionSystrayMenuItems) {
 			systrayMenuItems[i++] = systrayMenuItem;
 		}
@@ -68,6 +76,38 @@ public class SystrayMenu {
 		System.setProperty(DORKBOX_TRAY_NAME_PROPERTY, api.getAppConfig().getDorkboxTrayName());
 		this.initialized = initializeSystrayMenu(api.getAppConfig().getSystrayBackend(), api.getEnvironmentInfo().getOs(), tooltip,
 				trayIconURL, operationFactory, exitMenuItem, systrayMenuItems);
+		if (initialized) {
+			bindConnectionStatus(dssClientConnectionManager, trayIconURL);
+		}
+	}
+
+	private void bindConnectionStatus(DssClientConnectionManager manager, URL iconUrl) {
+		try {
+			ConnectionStatusTrayIcons icons = new ConnectionStatusTrayIcons(iconUrl);
+			Runnable update = new Runnable() {
+				private Boolean lastConnected;
+
+				@Override
+				public void run() {
+					// Never block a WebSocket callback on the native tray event thread.
+					EventQueue.invokeLater(() -> {
+						boolean connected = manager.hasConnectedAssociation();
+						if (lastConnected == null || lastConnected != connected) {
+							try {
+								activeInitializer.setImage(icons.getImage(connected));
+								lastConnected = connected;
+							} catch (RuntimeException e) {
+								logger.warn("Cannot update systray connection indicator", e);
+							}
+						}
+					});
+				}
+			};
+			manager.addListener(update);
+			update.run();
+		} catch (IOException e) {
+			logger.warn("Cannot create systray connection icons", e);
+		}
 	}
 
 	public boolean isInitialized() {
@@ -156,6 +196,7 @@ public class SystrayMenu {
 			final boolean initialized = initializer.init(tooltip, trayIconURL, operationFactory, exitMenuItem,
 					systrayMenuItems);
 			if (initialized) {
+				activeInitializer = initializer;
 				logger.info("Systray menu initialized with {} backend.", backendName);
 			} else {
 				logger.warn("{} systray backend reported that system tray is not available.", backendName);
@@ -210,6 +251,27 @@ public class SystrayMenu {
 
 						return operationFactory.getOperation(NonBlockingUIOperation.class, "/fxml/preferences.fxml",
 								proxyConfigurer, prefs, !api.getAppConfig().isUserPreferencesEditable()).perform();
+					}
+				};
+			}
+		};
+	}
+
+	private SystrayMenuItem createDssClientAssociationSystrayMenuItem(final EsupDSSClientAPI api, final UserPreferences prefs,
+			final DssClientConnectionManager dssClientConnectionManager, final ResourceBundle resources) {
+		return new SystrayMenuItem() {
+			@Override
+			public String getLabel() {
+				return resources.getString("systray.menu.dssclient.association");
+			}
+
+			@Override
+			public FutureOperationInvocation<Void> getFutureOperationInvocation() {
+				return new FutureOperationInvocation<Void>() {
+					@Override
+					public OperationResult<Void> call(OperationFactory operationFactory) {
+						new DssClientSetupDialog(prefs, api.getAppConfig(), dssClientConnectionManager).show();
+						return new OperationResult<Void>((Void) null);
 					}
 				};
 			}

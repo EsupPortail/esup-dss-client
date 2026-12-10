@@ -21,6 +21,7 @@ import org.esupportail.esupdssclient.api.flow.OperationFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Image;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -43,6 +44,8 @@ public class DorkboxSystrayMenuInitializer implements SystrayMenuInitializer {
 	private static final String DEFAULT_DORKBOX_TRAY_NAME = "org.esupportail.esupdssclient";
 	private static final String APPINDICATOR_EXTENSION = "appindicatorsupport@rgcjonas.gmail.com";
 	private static final String UBUNTU_APPINDICATOR_EXTENSION = "ubuntu-appindicators@ubuntu.com";
+
+	private SystemTray systemTray;
 
 	public DorkboxSystrayMenuInitializer() {
 		super();
@@ -75,7 +78,15 @@ public class DorkboxSystrayMenuInitializer implements SystrayMenuInitializer {
 		
 		menu.add(new MenuItem(exitMenuItem.getLabel(),
 				(e) -> exitMenuItem.getFutureOperationInvocation().call(operationFactory)));
+		this.systemTray = systemTray;
 		return true;
+	}
+
+	@Override
+	public void setImage(Image image) {
+		if (systemTray != null) {
+			systemTray.setImage(image);
+		}
 	}
 
 	private String getTrayName() {

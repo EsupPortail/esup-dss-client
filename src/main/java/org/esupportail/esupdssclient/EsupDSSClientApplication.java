@@ -22,6 +22,8 @@ import org.esupportail.esupdssclient.api.AppConfig;
 import org.esupportail.esupdssclient.api.EsupDSSClientAPI;
 import org.esupportail.esupdssclient.api.flow.OperationFactory;
 import org.esupportail.esupdssclient.api.plugin.InitializationMessage;
+import org.esupportail.esupdssclient.dssclient.DssClientSetupDialog;
+import org.esupportail.esupdssclient.dssclient.DssClientConnectionManager;
 import org.esupportail.esupdssclient.flow.BasicFlowRegistry;
 import org.esupportail.esupdssclient.flow.Flow;
 import org.esupportail.esupdssclient.flow.FlowRegistry;
@@ -40,7 +42,7 @@ public class EsupDSSClientApplication extends Application {
 
 	private static final Logger logger = LoggerFactory.getLogger(EsupDSSClientApplication.class.getName());
 
-	private HttpServer server;
+	private DssClientConnectionManager dssClientConnectionManager;
 	
 	private AppConfig getConfig() {
 		return EsupDSSClientLauncher.getConfig();
@@ -61,20 +63,21 @@ public class EsupDSSClientApplication extends Application {
 		
 		final EsupDSSClientAPI api = buildAPI(uiDisplay, operationFactory);
 
-		logger.info("Start Jetty");
-
-		server = startHttpServer(api);
+		final UserPreferences prefs = new UserPreferences(getConfig().getApplicationName());
+		dssClientConnectionManager = new DssClientConnectionManager(api, prefs, uiDisplay);
+		dssClientConnectionManager.startIfConfigured();
 
 		boolean systrayInitialized = false;
 		if(api.getAppConfig().isEnableSystrayMenu()) {
-			systrayInitialized = new SystrayMenu(operationFactory, api,
-					new UserPreferences(getConfig().getApplicationName())).isInitialized();
+			systrayInitialized = new SystrayMenu(operationFactory, api, prefs, dssClientConnectionManager).isInitialized();
 		} else {
 			logger.info("Systray menu is disabled.");
 		}
 		if (!systrayInitialized) {
-			final UserPreferences prefs = new UserPreferences(getConfig().getApplicationName());
-			new SystrayFallbackWindow().show(primaryStage, api, operationFactory, prefs);
+			new SystrayFallbackWindow().show(primaryStage, api, operationFactory, prefs, dssClientConnectionManager);
+		}
+		if (!prefs.hasDssClientCredential()) {
+			new DssClientSetupDialog(prefs, api.getAppConfig(), dssClientConnectionManager).show();
 		}
 
 		logger.info("Start finished");
@@ -104,45 +107,13 @@ public class EsupDSSClientApplication extends Application {
 		return new BasicFlowRegistry();
 	}
 	
-	private HttpServer startHttpServer(EsupDSSClientAPI api) throws Exception {
-		final HttpServer server = buildHttpServer();
-		server.setConfig(api);
-		try {
-			server.start();
-		} catch(Exception e) {
-			try {
-				server.stop();
-			} catch(Exception e1) {}
-			throw e;
-		}
-		return server;
-	}
-
-	/**
-	 * Build the HTTP Server for the platform
-	 * 
-	 * @return
-	 */
-	@SuppressWarnings("unchecked")
-	private HttpServer buildHttpServer() {
-		try {
-			Class<HttpServer> cla = (Class<HttpServer>) Class.forName(getConfig().getHttpServerClass());
-			logger.info("HttpServer is " + getConfig().getHttpServerClass());
-			HttpServer server = cla.getDeclaredConstructor().newInstance();
-			return server;
-		} catch (Exception e) {
-			logger.error("Cannot instanciate Http Server " + getConfig().getHttpServerClass(), e);
-			throw new RuntimeException("Cannot instanciate Http Server");
-		}
-	}
-
 	@Override
 	public void stop() throws Exception {
 		logger.info("Stopping application...");
 		try {
-			if(server != null) {
-				server.stop();
-				server = null;
+			if(dssClientConnectionManager != null) {
+				dssClientConnectionManager.stop();
+				dssClientConnectionManager = null;
 			}
 		} catch (final Exception e) {
 			logger.error("Cannot stop server", e);

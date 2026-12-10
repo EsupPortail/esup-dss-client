@@ -18,6 +18,7 @@ import org.esupportail.esupdssclient.api.SystrayMenuItem;
 import org.esupportail.esupdssclient.api.flow.OperationFactory;
 
 import java.net.URL;
+import java.awt.Image;
 
 /**
  * Interface for {@link SystrayMenu} initializers.
@@ -37,5 +38,8 @@ public interface SystrayMenuInitializer {
      */
     boolean init(final String tooltip, final URL trayIconURL, final OperationFactory operationFactory,
     		final SystrayMenuItem exitMenuItem, final SystrayMenuItem... systrayMenuItems);
-    
+
+    /** Updates the icon of an initialized tray. */
+    void setImage(Image image);
+
 }

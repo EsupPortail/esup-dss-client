@@ -30,6 +30,8 @@ public class AWTSystrayMenuInitializer implements SystrayMenuInitializer {
 
 	private static final Logger logger = LoggerFactory.getLogger(AWTSystrayMenuInitializer.class.getName());
 	
+	private TrayIcon trayIcon;
+
 	public AWTSystrayMenuInitializer() {
 		super();
 	}
@@ -56,6 +58,7 @@ public class AWTSystrayMenuInitializer implements SystrayMenuInitializer {
 			
 			try {
 				SystemTray.getSystemTray().add(trayIcon);
+				this.trayIcon = trayIcon;
 				return true;
 			} catch (final AWTException e) {
 				logger.error("Cannot add TrayIcon", e);
@@ -64,6 +67,13 @@ public class AWTSystrayMenuInitializer implements SystrayMenuInitializer {
 			logger.error("System tray is currently not supported.");
 		}
 		return false;
+	}
+
+	@Override
+	public void setImage(Image image) {
+		if (trayIcon != null) {
+			trayIcon.setImage(image);
+		}
 	}
 
 	private void exit(final OperationFactory operationFactory, final SystrayMenuItem exitMenuItem,
