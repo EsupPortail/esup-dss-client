@@ -45,7 +45,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -189,7 +189,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 		HBox stepper = new HBox(8);
 		stepper.setPadding(new Insets(12, 18, 8, 18));
 		stepper.setAlignment(Pos.CENTER_LEFT);
-		List<String> steps = List.of("1. Certificat", "2. Controle", "3. Signature");
+		List<String> steps = List.of(I18n.text("signing.step.certificate"), I18n.text("signing.step.review"), I18n.text("signing.step.signature"));
 		for (int index = 0; index < steps.size(); index++) {
 			Label label = new Label(steps.get(index));
 			if (index + 1 == currentStep.getOrder()) {
@@ -238,7 +238,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			progress.setPrefSize(20, 20);
 			progress.setMinSize(20, 20);
 			progress.setMaxSize(20, 20);
-			progress.setAccessibleText("Traitement en cours");
+			progress.setAccessibleText(I18n.text("signing.processing"));
 			int buttonIndex = actions.getChildren().indexOf(primaryAction);
 			if (buttonIndex >= 0) {
 				actions.getChildren().add(buttonIndex, progress);
@@ -349,7 +349,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 	@Override
 	public File displayFileChooser(ExtensionFilter... extensionFilters) {
 		final FileChooser fileChooser = new FileChooser();
-		fileChooser.setTitle(ResourceBundle.getBundle("bundles/api").getString("fileChooser.title.openResourceFile"));
+		fileChooser.setTitle(I18n.bundle("bundles/api").getString("fileChooser.title.openResourceFile"));
 		fileChooser.getExtensionFilters().addAll(toJavaFXExtensionFilters(extensionFilters));
 		return fileChooser.showOpenDialog(blockingStage);
 	}
@@ -364,15 +364,15 @@ public class StandaloneUIDisplay implements UIDisplay {
 			VBox content = new VBox(12);
 			content.setPadding(new Insets(18));
 
-			Label header = new Label("Confirmer la signature electronique");
+			Label header = new Label(I18n.text("signing.confirm.title"));
 			header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
 			header.setWrapText(true);
-			Label document = new Label("Nom du document : " + (documentName == null ? "" : documentName));
+			Label document = new Label(I18n.text("signing.document", documentName == null ? "" : documentName));
 			document.setWrapText(true);
-			Label provenance = new Label("Provenance : " + (origin == null ? "esup-signature" : origin));
+			Label provenance = new Label(I18n.text("signing.origin", origin == null ? "esup-signature" : origin));
 			provenance.setWrapText(true);
 
-			Button cancel = new Button("Annuler");
+			Button cancel = new Button(I18n.text("button.cancel"));
 			Button confirm = new Button(DssClientSigningStep.CONFIRMATION.getButtonLabel());
 			cancel.getStyleClass().add("btn-secondary");
 			confirm.getStyleClass().add("btn-success");
@@ -413,9 +413,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	public enum DssClientSigningStep {
-		CERTIFICATE(1, "Suivant"),
-		CONFIRMATION(2, "Suivant"),
-		SIGNATURE(3, "Terminer");
+		CERTIFICATE(1, "button.next"),
+		CONFIRMATION(2, "button.next"),
+		SIGNATURE(3, "button.finish");
 
 		private final int order;
 		private final String buttonLabel;
@@ -430,7 +430,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 		}
 
 		public String getButtonLabel() {
-			return buttonLabel;
+			return I18n.text(buttonLabel);
 		}
 	}
 	

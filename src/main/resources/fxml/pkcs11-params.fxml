@@ -29,7 +29,7 @@
 	<bottom>
 		<HBox styleClass="btn-container" BorderPane.alignment="CENTER">
 			<children>
-				<Button fx:id="cancel" mnemonicParsing="false" styleClass="btn-secondary" text="%button.cancel" />
+				<Button fx:id="cancel" cancelButton="true" mnemonicParsing="false" styleClass="btn-secondary" text="%button.cancel" />
 				<Button fx:id="ok" mnemonicParsing="false" styleClass="btn-primary" text="%button.next" />
 			</children>
 		</HBox>
@@ -46,7 +46,7 @@
                   <RowConstraints minHeight="10.0" prefHeight="30.0" vgrow="SOMETIMES" />
                 </rowConstraints>
                 <children>
-                    <Label text="%pkcs11.params.library" GridPane.columnIndex="0" GridPane.rowIndex="0"/>
+                    <Label text="%pkcs11.params.library" labelFor="${selectFile}" GridPane.columnIndex="0" GridPane.rowIndex="0"/>
                     <Button fx:id="selectFile" mnemonicParsing="false" styleClass="btn-primary" text="%button.select.pkcs11.library" GridPane.columnIndex="1" GridPane.rowIndex="0"/>
                </children>
             </GridPane>

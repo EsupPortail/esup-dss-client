@@ -16,6 +16,7 @@ package org.esupportail.esupdssclient.view.ui;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.fxml.FXML;
+import javafx.util.StringConverter;
 import javafx.fxml.Initializable;
 import javafx.scene.control.*;
 import org.apache.commons.lang3.StringUtils;
@@ -38,6 +39,9 @@ public class PreferencesController extends AbstractUIOperationController<Void> i
 
 	@FXML
 	private Button ok;
+
+    @FXML
+    private ComboBox<String> language;
 
 	@FXML
 	private Button cancel;
@@ -115,6 +119,21 @@ public class PreferencesController extends AbstractUIOperationController<Void> i
 	public void initialize(URL location, ResourceBundle resources) {
 		props =  loadPropertiesFromClasspath();
 		readOnly = new SimpleBooleanProperty(false);
+        language.getItems().setAll("", "fr", "en", "es");
+        language.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(String code) {
+                if (code == null) return "";
+                return resources.getString("preferences.language." + (code.isEmpty() ? "system" : code));
+            }
+            @Override
+            public String fromString(String value) {
+                throw new UnsupportedOperationException("Language selection is not editable");
+            }
+        });
+        language.setValue("");
+        language.setAccessibleHelp(resources.getString("preferences.language.restart"));
+        language.disableProperty().bind(readOnly);
 		ok.disableProperty().bind(readOnly);
 		reset.disableProperty().bind(readOnly);
 		useSystemProxy.disableProperty().bind(readOnly);
@@ -156,6 +175,7 @@ public class PreferencesController extends AbstractUIOperationController<Void> i
 				proxyPort.setStyle("-fx-text-box-border: red; -fx-focus-color: red;");
 	    		return;
 			}
+			userPreferences.setLanguage(language.getValue());
 			userPreferences.setDriver(driver.getText());
 			if(StringUtils.isNotBlank(userPreferences.getDriver())) {
 				EsupDSSClientLauncher.getProperties().setProperty("opensc_command_module", userPreferences.getDriver());
@@ -199,6 +219,7 @@ public class PreferencesController extends AbstractUIOperationController<Void> i
 		final GlobalConfigurer proxyConfigurer = (GlobalConfigurer) params[0];
 		init(proxyConfigurer);
 		this.userPreferences = (UserPreferences) params[1];
+        language.setValue(userPreferences.getLanguage() == null ? "" : userPreferences.getLanguage());
 		this.readOnly.set((boolean) params[2]);
 	}
 

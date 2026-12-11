@@ -49,7 +49,6 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.net.URL;
 import java.text.MessageFormat;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.ResourceBundle;
@@ -110,7 +109,7 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
                                 DSSASN1Utils.get(certificateToken.getIssuerX500Principal()).get("2.5.4.3"),
                                 KeySelectionController.this.createKeyUsageString(certificateToken, resources)));
                         final Label lValidity = new Label();
-                        final SimpleDateFormat format = new SimpleDateFormat("dd MMMMMM yyyy");
+                        final java.text.DateFormat format = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG, org.esupportail.esupdssclient.i18n.I18n.locale());
                         final String startDate = format.format(certificateToken.getNotBefore());
                         final String endDate = format.format(certificateToken.getNotAfter());
                         lValidity.setText(

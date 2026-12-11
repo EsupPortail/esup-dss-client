@@ -1,5 +1,6 @@
 package org.esupportail.esupdssclient.dssclient;
 
+import org.esupportail.esupdssclient.i18n.I18n;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -24,9 +25,10 @@ public class DssClientPromptWindow {
 			VBox root = baseRoot(title);
 			Label messageLabel = new Label(message);
 			messageLabel.setWrapText(true);
-			Button close = new Button("Fermer");
+			Button close = new Button(I18n.text("button.close"));
 			close.getStyleClass().add("btn-secondary");
 			close.setDefaultButton(true);
+            close.setCancelButton(true);
 			close.setOnAction(event -> stage.hide());
 			stage.setOnCloseRequest(event -> {
 				stage.hide();
@@ -44,16 +46,18 @@ public class DssClientPromptWindow {
 			VBox root = baseRoot(title);
 			Label messageLabel = new Label(message);
 			messageLabel.setWrapText(true);
-			Label codeLabel = new Label("Code de validation");
+			Label codeLabel = new Label(I18n.text("association.code"));
 			TextField codeField = approvalCodeField(code);
-			Button copy = new Button("Copier le code");
+            codeLabel.setLabelFor(codeField);
+			Button copy = new Button(I18n.text("association.code.copy"));
 			copy.getStyleClass().add("btn-primary");
 			copy.setOnAction(event -> copyToClipboard(code));
 			Label detailsLabel = new Label(details);
 			detailsLabel.setWrapText(true);
-			Button close = new Button("Fermer");
+			Button close = new Button(I18n.text("button.close"));
 			close.getStyleClass().add("btn-secondary");
 			close.setDefaultButton(true);
+            close.setCancelButton(true);
 			close.setOnAction(event -> stage.hide());
 			stage.setOnCloseRequest(event -> {
 				stage.hide();

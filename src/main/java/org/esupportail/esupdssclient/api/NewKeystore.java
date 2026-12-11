@@ -13,7 +13,7 @@
  */
 package org.esupportail.esupdssclient.api;
 
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * Placeholder for new keystore.
@@ -28,6 +28,6 @@ public class NewKeystore implements Product {
 
 	@Override
 	public String getLabel() {
-		return ResourceBundle.getBundle("bundles/api").getString("product.selection.add.new.keystore");
+		return I18n.bundle("bundles/api").getString("product.selection.add.new.keystore");
 	}
 }

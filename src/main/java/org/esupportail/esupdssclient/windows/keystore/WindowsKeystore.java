@@ -16,11 +16,11 @@ package org.esupportail.esupdssclient.windows.keystore;
 import org.apache.commons.lang3.StringEscapeUtils;
 import org.esupportail.esupdssclient.api.Product;
 
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * Represents a Windows keystore.
- * 
+ *
  * @author simon.ghisalberti
  *
  */
@@ -32,7 +32,7 @@ public class WindowsKeystore implements Product {
 
 	@Override
 	public String getLabel() {
-		return StringEscapeUtils.unescapeJava(ResourceBundle.getBundle("bundles/windowskeystore").getString("product.selection.windows.keystore"));
+		return StringEscapeUtils.unescapeJava(I18n.bundle("bundles/windowskeystore").getString("product.selection.windows.keystore"));
 	}
 
 }

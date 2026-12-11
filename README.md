@@ -58,3 +58,70 @@ Pour obtenir l’installateur PKG pour Apple Silicon :
 ## Pour plus d'informations voir : 
 
 https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client
+
+## Langue de l’application
+
+Dans **Préférences → Langue**, choisir **Système**, **Français**, **Anglais** ou
+**Espagnol**, puis cliquer sur **Enregistrer** et redémarrer l’application.
+Le choix est conservé dans les préférences locales de l’utilisateur. **Annuler**
+ne le modifie pas ; **Remise à zéro** revient au choix **Système**.
+
+La langue est choisie une fois au démarrage, dans cet ordre :
+
+1. Propriété JVM `esupdssclient.language`, si elle est renseignée.
+2. Choix enregistré dans les préférences.
+3. Langue d’affichage du système si le choix est **Système**.
+
+Les langues reconnues sont le français, l’anglais, l’espagnol et le néerlandais
+(traduction partielle, disponible via le système ou la propriété JVM). Toute
+langue non prise en charge et toute traduction manquante utilisent l’anglais.
+
+Exemple : `java -Desupdssclient.language=fr-FR -jar esup-dss-client.jar`.
+Utiliser `en` pour l’anglais ou `es` pour l’espagnol. Cette propriété doit précéder
+`-jar` et prend le pas sur le choix enregistré. Les requêtes reçues via `userLocale`
+ne changent pas la langue globale.
+
+Les ressources `src/main/resources/bundles/*.properties` sont encodées en UTF-8.
+Les écrans Java et FXML utilisent le service `I18n`. Pour les nouveaux messages,
+utiliser `I18n.text("cle")` ou `I18n.text("cle", argument)` ; doubler les apostrophes
+uniquement dans les modèles paramétrés interprétés par `MessageFormat`.
+
+## Accessibilité et vérifications
+
+Les formulaires de préférences, de mot de passe et de sélection de bibliothèque
+ou de certificat logiciel relient leurs libellés aux contrôles. Les associations
+exposent le nom de l’instance dans les actions répétées et conservent le focus lors
+d’un changement d’état. Les contrôles possèdent un indicateur de focus visible.
+
+**Limite Linux / Orca :** JavaFX 23 utilisé par le projet ne fournit pas de backend
+accessible GTK/AT-SPI. Des libellés JavaFX corrects ne suffisent donc pas à permettre
+la lecture par Orca. Le backend GTK hérite de `Application.createAccessible()`,
+qui renvoie `null`, contrairement aux backends Windows et macOS :
+[sources OpenJFX 23](https://github.com/openjdk/jfx/blob/jfx23/modules/javafx.graphics/src/main/java/com/sun/glass/ui/Application.java),
+[backend GTK](https://github.com/openjdk/jfx/blob/jfx23/modules/javafx.graphics/src/main/java/com/sun/glass/ui/gtk/GtkApplication.java).
+Ce changement ne résout pas cette limite et ne constitue pas une déclaration de
+conformité. Pour prendre en charge Orca, il faudra qualifier une interface exposée
+à AT-SPI (par exemple GTK ou une interface web dans un navigateur accessible), ou
+un runtime apportant une passerelle JavaFX/AT-SPI effectivement testée.
+
+Recette manuelle à effectuer sur les plateformes distribuées :
+
+- Parcourir les associations avec Tab et Maj+Tab, puis activer les boutons avec
+  Entrée ou Espace ; vérifier que l’instance est identifiable dans chaque action.
+- Ajouter une association au clavier, coller son URL, annuler avec Échap ; vérifier
+  le retour au bouton d’ouverture. Copier le code sans utiliser la souris.
+- Pendant une reconnexion, vérifier que le focus ne revient pas au début de la
+  liste ; après suppression de la ligne active, vérifier son retour sur Ajouter.
+- Vérifier les noms des champs avec NVDA sous Windows et VoiceOver sous macOS.
+  Sous Linux, suivre séparément le blocage AT-SPI avant de valider avec Orca.
+- Tester français et anglais, redimensionnement, agrandissement système et focus
+  visible sur tous les boutons, champs, cases à cocher et listes.
+
+Les tests de ressources et de contrôles peuvent être lancés sous Linux avec :
+
+```sh
+xvfb-run -a mvn -Dtest=I18nTest,DssClientAccessibilityTest test
+```
+
+Ces tests vérifient les ressources, les associations de libellés et la conservation
+du focus JavaFX ; ils ne vérifient pas la restitution vocale par un lecteur d’écran.

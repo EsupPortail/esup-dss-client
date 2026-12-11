@@ -35,6 +35,7 @@ import java.net.URL;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class SystrayMenu {
 
@@ -54,7 +55,7 @@ public class SystrayMenu {
 	public SystrayMenu(OperationFactory operationFactory, EsupDSSClientAPI api, UserPreferences prefs,
 			DssClientConnectionManager dssClientConnectionManager) {
 		logger.info("Starting systray menu");
-		final ResourceBundle resources = ResourceBundle.getBundle("bundles/api");
+		final ResourceBundle resources = I18n.bundle("bundles/api");
 
 		final List<SystrayMenuItem> extensionSystrayMenuItems = api.getExtensionSystrayMenuItems();
 		final SystrayMenuItem[] systrayMenuItems = new SystrayMenuItem[extensionSystrayMenuItems.size() + 3];

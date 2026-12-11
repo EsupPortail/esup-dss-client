@@ -25,6 +25,7 @@ import org.esupportail.esupdssclient.view.core.AbstractUIOperationController;
 import java.net.URL;
 import java.text.MessageFormat;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * Return true if the user want to try "Advance mode"
@@ -54,6 +55,6 @@ public class UnsupportedProductController extends AbstractUIOperationController<
         StageHelper.getInstance().setTitle((String) params[0], "unsuported.product.title");
 
         Platform.runLater(() -> this.message.setText(StringEscapeUtils.unescapeJava(MessageFormat
-                .format(ResourceBundle.getBundle("bundles/api").getString("unsuported.product.header"), params[0]))));
+                .format(I18n.bundle("bundles/api").getString("unsuported.product.header"), params[0]))));
     }
 }

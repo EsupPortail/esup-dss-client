@@ -29,6 +29,7 @@ import org.esupportail.esupdssclient.view.core.AbstractUIOperationController;
 import java.net.URL;
 import java.text.MessageFormat;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class APISelectionController extends AbstractUIOperationController<ScAPI> implements Initializable {
 
@@ -92,7 +93,7 @@ public class APISelectionController extends AbstractUIOperationController<ScAPI>
 		StageHelper.getInstance().setTitle((String) params[0], "api.selection.title");
 		Platform.runLater(() -> 
 			message.setText(MessageFormat.format(
-					ResourceBundle.getBundle("bundles/api").getString("api.selection.header"),
+					I18n.bundle("bundles/api").getString("api.selection.header"),
 					params[0]))
 		);
 	}

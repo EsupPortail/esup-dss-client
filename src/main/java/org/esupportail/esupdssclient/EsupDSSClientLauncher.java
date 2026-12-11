@@ -15,6 +15,7 @@ package org.esupportail.esupdssclient;
 
 import com.sun.javafx.application.LauncherImpl;
 import javafx.application.Application;
+import org.esupportail.esupdssclient.i18n.I18n;
 import org.apache.commons.lang3.StringUtils;
 import org.esupportail.esupdssclient.api.AppConfig;
 import org.slf4j.Logger;
@@ -48,7 +49,9 @@ public class EsupDSSClientLauncher {
 			return;
 		}
 
-		globalConfigurer = new GlobalConfigurer(config, new UserPreferences(config.getApplicationName()));
+		UserPreferences preferences = new UserPreferences(config.getApplicationName());
+        I18n.initialize(preferences.getLanguage());
+        globalConfigurer = new GlobalConfigurer(config, preferences);
 		if(StringUtils.isNotBlank(globalConfigurer.getDriver())) {
 			props.setProperty("opensc_command_module", globalConfigurer.getDriver());
 		}

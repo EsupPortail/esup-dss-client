@@ -31,6 +31,7 @@ import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class ProductSelectionController extends AbstractUIOperationController<Product> implements Initializable {
 
@@ -69,7 +70,7 @@ public class ProductSelectionController extends AbstractUIOperationController<Pr
 
 		Platform.runLater(() -> {
 			message.setText(MessageFormat
-					.format(ResourceBundle.getBundle("bundles/api").getString("product.selection.header"), params[0]));
+					.format(I18n.bundle("bundles/api").getString("product.selection.header"), params[0]));
 			@SuppressWarnings("unchecked")
 			final List<Product> products = (List<Product>) params[2];
 			final List<RadioButton> radioButtons = new ArrayList<>(products.size());

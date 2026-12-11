@@ -1,0 +1,182 @@
+package org.esupportail.esupdssclient.dssclient;
+
+import javafx.application.Platform;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import org.esupportail.esupdssclient.UserPreferences;
+import org.esupportail.esupdssclient.i18n.I18n;
+import org.junit.BeforeClass;
+import org.junit.Test;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+public class DssClientAccessibilityTest {
+    @BeforeClass
+    public static void startToolkit() throws Exception {
+        CompletableFuture<Void> started = new CompletableFuture<>();
+        Runnable ready = () -> {
+            Platform.setImplicitExit(false);
+            started.complete(null);
+        };
+        try {
+            Platform.startup(ready);
+        } catch (IllegalStateException alreadyStarted) {
+            Platform.runLater(ready);
+        }
+        started.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void fxmlFieldsExposeTheirVisibleLabels() throws Exception {
+        onFx(() -> {
+            for (String file : List.of("password-input", "preferences", "configure-keystore", "pkcs11-params")) {
+                FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/" + file + ".fxml"), I18n.bundle());
+                Parent root = loader.load();
+                List<Label> labels = labels(root);
+                long linked = labels.stream().filter(label -> label.getLabelFor() != null).count();
+                assertEquals(file, file.equals("preferences") ? 10 : file.equals("configure-keystore") ? 2 : 1, linked);
+                for (Label label : labels) {
+                    if (label.getLabelFor() != null) {
+                        assertFalse(label.getText().isBlank());
+                        assertTrue(label.getLabelFor().isFocusTraversable());
+                    }
+                }
+            }
+        });
+    }
+
+    @Test
+    public void repeatedUpdatesKeepControlsAndStatusChangesRestoreFocusedAction() throws Exception {
+        onFx(() -> {
+            UserPreferences preferences = mock(UserPreferences.class);
+            DssClientConnectionManager manager = mock(DssClientConnectionManager.class);
+            DssClientAssociation association = new DssClientAssociation("https://example.org", "device", "secret", "wss://example.org/dss-client/ws");
+            when(preferences.getDssClientAssociations()).thenReturn(List.of(association));
+            when(manager.getStatus("device")).thenReturn(DssClientConnectionManager.ConnectionStatus.CONNECTED);
+            DssClientSetupDialog dialog = new DssClientSetupDialog(preferences, null, manager);
+            var refresh = DssClientSetupDialog.class.getDeclaredMethod("refreshAssociationRows", VBox.class);
+            refresh.setAccessible(true);
+            VBox rows = new VBox();
+            javafx.scene.control.Button fallback = new javafx.scene.control.Button("Add");
+            rows.getProperties().put("focusFallback", fallback);
+            Stage stage = new Stage();
+            Scene scene = new Scene(new VBox(rows, fallback));
+            stage.setScene(scene);
+            try {
+                stage.show();
+                refresh.invoke(dialog, rows);
+                Node action = rows.lookup("#association-dissociate-device");
+                assertNotNull(action);
+                assertTrue(action.getAccessibleText().contains("https://example.org"));
+                action.requestFocus();
+                assertSame(action, scene.getFocusOwner());
+                refresh.invoke(dialog, rows);
+                assertSame(action, rows.lookup("#association-dissociate-device"));
+                when(manager.getStatus("device")).thenReturn(DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
+                refresh.invoke(dialog, rows);
+                assertSame(rows.lookup("#association-dissociate-device"), scene.getFocusOwner());
+                when(preferences.getDssClientAssociations()).thenReturn(List.of());
+                refresh.invoke(dialog, rows);
+                assertSame(fallback, scene.getFocusOwner());
+            } finally {
+                stage.close();
+            }
+        });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void languageSelectionIsSavedOnlyOnSaveAndTakesEffectAfterRestart() throws Exception {
+        onFx(() -> {
+            var node = java.util.prefs.Preferences.userRoot().node("esup-language-test-" + java.util.UUID.randomUUID());
+            var secrets = mock(org.esupportail.esupdssclient.dssclient.secret.SecretStore.class);
+            var preferences = new UserPreferences(node, secrets);
+            var configurer = mock(org.esupportail.esupdssclient.GlobalConfigurer.class);
+            var launcher = org.esupportail.esupdssclient.EsupDSSClientLauncher.class;
+            var propsField = launcher.getDeclaredField("props");
+            var configurerField = launcher.getDeclaredField("globalConfigurer");
+            propsField.setAccessible(true);
+            configurerField.setAccessible(true);
+            Object previousProps = propsField.get(null);
+            Object previousConfigurer = configurerField.get(null);
+            java.util.Locale activeLocale = I18n.locale();
+            try {
+                propsField.set(null, new java.util.Properties());
+                configurerField.set(null, configurer);
+                FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/preferences.fxml"), I18n.bundle());
+                loader.load();
+                var controller = (org.esupportail.esupdssclient.view.ui.PreferencesController) loader.getController();
+                var operation = new org.esupportail.esupdssclient.view.core.UIOperation<Void>();
+                var operationController = org.esupportail.esupdssclient.view.core.UIOperation.class.getDeclaredField("controller");
+                operationController.setAccessible(true);
+                operationController.set(operation, controller);
+                operation.setDisplay(mock(org.esupportail.esupdssclient.view.core.UIDisplay.class));
+                controller.setUIOperation(operation);
+                controller.init(configurer, preferences, false);
+                var language = (javafx.scene.control.ComboBox<String>) loader.getNamespace().get("language");
+                assertEquals(List.of("", "fr", "en", "es"), language.getItems());
+                assertEquals("", language.getValue());
+                language.setValue("es");
+                ((javafx.scene.control.Button) loader.getNamespace().get("cancel")).fire();
+                assertEquals("", new UserPreferences(node, secrets).getLanguage());
+                ((javafx.scene.control.Button) loader.getNamespace().get("ok")).fire();
+                assertEquals("es", new UserPreferences(node, secrets).getLanguage());
+                assertEquals(activeLocale, I18n.locale());
+
+                // Opening preferences again shows the pending choice, while the current UI stays in its language.
+                controller.init(configurer, new UserPreferences(node, secrets), false);
+                assertEquals("es", language.getValue());
+                language.setValue("");
+                ((javafx.scene.control.Button) loader.getNamespace().get("ok")).fire();
+                assertEquals("", new UserPreferences(node, secrets).getLanguage());
+                preferences.setLanguage("fr");
+                controller.init(configurer, preferences, true);
+                assertTrue(language.isDisabled());
+                controller.init(configurer, preferences, false);
+                ((javafx.scene.control.Button) loader.getNamespace().get("reset")).fire();
+                assertEquals("", new UserPreferences(node, secrets).getLanguage());
+                assertEquals(activeLocale, I18n.locale());
+            } finally {
+                propsField.set(null, previousProps);
+                configurerField.set(null, previousConfigurer);
+                node.removeNode();
+            }
+        });
+    }
+
+    private static List<Label> labels(Parent parent) {
+        java.util.ArrayList<Label> result = new java.util.ArrayList<>();
+        for (Node node : parent.getChildrenUnmodifiable()) {
+            if (node instanceof Label label) result.add(label);
+            if (node instanceof Parent child) result.addAll(labels(child));
+        }
+        return result;
+    }
+
+    private static void onFx(CheckedRunnable action) throws Exception {
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                action.run();
+                result.complete(null);
+            } catch (Throwable error) {
+                result.completeExceptionally(error);
+            }
+        });
+        result.get(15, TimeUnit.SECONDS);
+    }
+
+    private interface CheckedRunnable {
+        void run() throws Exception;
+    }
+}

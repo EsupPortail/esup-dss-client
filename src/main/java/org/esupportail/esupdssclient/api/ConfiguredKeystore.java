@@ -20,7 +20,7 @@ import jakarta.xml.bind.annotation.XmlType;
 import org.apache.commons.lang3.StringEscapeUtils;
 
 import java.text.MessageFormat;
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * Represents a configured keystore.
@@ -94,7 +94,7 @@ public class ConfiguredKeystore implements Product {
 	@Override
 	public String getLabel() {
 		return StringEscapeUtils.unescapeJava(MessageFormat.format(
-				ResourceBundle.getBundle("bundles/api").getString("product.selection.configured.keystore.button.label"),
+				I18n.bundle("bundles/api").getString("product.selection.configured.keystore.button.label"),
 				this.getType().getLabel(), this.getUrl().substring(this.getUrl().lastIndexOf('/') + 1)));
 	}
 }

@@ -45,13 +45,14 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Properties;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class SystrayFallbackWindow {
 
 	private static final Logger logger = LoggerFactory.getLogger(SystrayFallbackWindow.class.getName());
 	private static final String PROJECT_URL = "https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client";
 
-	private final ResourceBundle resources = ResourceBundle.getBundle("bundles/api");
+	private final ResourceBundle resources = I18n.bundle("bundles/api");
 
 	public void show(final Stage stage, final EsupDSSClientAPI api, final OperationFactory operationFactory,
 			final UserPreferences prefs, final DssClientConnectionManager dssClientConnectionManager) {

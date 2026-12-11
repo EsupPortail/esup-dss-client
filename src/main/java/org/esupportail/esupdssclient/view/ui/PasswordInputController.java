@@ -45,6 +45,8 @@ public class PasswordInputController extends AbstractUIOperationController<char[
 	public void initialize(URL location, ResourceBundle resources) {
 		EventHandler<ActionEvent> handler = event -> signalEnd(password.getText().toCharArray());
 		ok.setOnAction(handler);
+        ok.setDefaultButton(true);
+        cancel.setCancelButton(true);
 		password.setOnAction(handler);
 		cancel.setOnAction(e -> signalUserCancel());
 		ok.disableProperty().bind(password.textProperty().isEmpty());

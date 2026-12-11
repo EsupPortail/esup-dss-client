@@ -1,5 +1,6 @@
 package org.esupportail.esupdssclient.dssclient;
 
+import org.esupportail.esupdssclient.i18n.I18n;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -336,8 +337,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		case "device_revoked":
 			logger.warn("DSS client device has been revoked by esup-signature: {}.", association.getAssociatedUrl());
 			revokedListener.run();
-			showInformation("Association révoquée", "L'association avec " + association.getAssociatedUrl()
-					+ " a été révoquée dans esup-signature.");
+			showInformation(I18n.text("association.revoked.title"), I18n.text("association.revoked.message", association.getAssociatedUrl()));
 			break;
 		case "authentication_failed":
 			pendingApproval = false;

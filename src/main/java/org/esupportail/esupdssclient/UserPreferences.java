@@ -28,6 +28,7 @@ import java.util.prefs.Preferences;
 
 public class UserPreferences {
 
+	private static final String LANGUAGE = "org.esupportail.esupdssclient.language";
 	private static final String DRIVER = "org.esupportail.esupdssclient.driver";
 	private static final String CERT_ID = "org.esupportail.esupdssclient.certId";
 	private static final String USE_SYSTEM_PROXY = "org.esupportail.esupdssclient.useSystemProxy";
@@ -49,6 +50,7 @@ public class UserPreferences {
 	private final SecretStore secretStore;
 	private final Gson gson = new Gson();
 
+	private String language;
 	private String driver;
 	private String certId;
 	private Boolean useSystemProxy;
@@ -72,6 +74,9 @@ public class UserPreferences {
 		this.prefs = preferences;
 		this.secretStore = secretStore;
 
+		language = prefs.get(LANGUAGE, "");
+        if (!java.util.Set.of("", "fr", "en", "es").contains(language)) language = "";
+
 		driver = prefs.get(DRIVER, null);
 
 		certId = prefs.get(CERT_ID, null);
@@ -94,6 +99,25 @@ public class UserPreferences {
 		proxyPassword = prefs.get(PROXY_PASSWORD, null);
 		dssClientAssociations = loadDssClientAssociations();
 	}
+
+    /** Empty string means the system display language. Applied by I18n at startup only. */
+    public String getLanguage() {
+        return language;
+    }
+
+    public void setLanguage(String language) {
+        if (language == null || !java.util.Set.of("", "fr", "en", "es").contains(language)) {
+            throw new IllegalArgumentException("Unsupported interface language: " + language);
+        }
+        if (language.isEmpty()) prefs.remove(LANGUAGE);
+        else prefs.put(LANGUAGE, language);
+        try {
+            prefs.flush();
+        } catch (BackingStoreException e) {
+            throw new IllegalStateException("Unable to save interface language", e);
+        }
+        this.language = language;
+    }
 
 	public void setDriver(String driver) {
 		if(driver != null) {
@@ -340,6 +364,7 @@ public class UserPreferences {
 		} catch (BackingStoreException e) {
 			throw new IllegalStateException(e);
 		}
+		language = "";
 		useSystemProxy = null;
 		proxyUseHttps = null;
 		proxyServer = null;

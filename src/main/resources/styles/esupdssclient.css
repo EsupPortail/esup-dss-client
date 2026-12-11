@@ -190,3 +190,17 @@ ScrollPane {
 .dss-client-progress {
     -fx-progress-color: #198754;
 }
+
+/* A two-colour outline remains visible on both light and dark control backgrounds. */
+.button:focused,
+.toggle-button:focused,
+.text-field:focused,
+.check-box:focused,
+.radio-button:focused,
+.combo-box:focused,
+.hyperlink:focused {
+    -fx-border-color: #111111, #ffffff;
+    -fx-border-width: 2, 1;
+    -fx-border-insets: 0, 2;
+    -fx-border-radius: 4, 2;
+}

@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * An <code>UIOperation</code> controls the user interaction with the {@link Flow}.
@@ -85,7 +85,7 @@ public class UIOperation<R> implements UIDisplayAwareOperation<R> {
 		final FXMLLoader loader = new FXMLLoader();
 
 		try {
-			loader.setResources(ResourceBundle.getBundle("bundles/api"));
+			loader.setResources(I18n.bundle("bundles/api"));
 			loader.load(getClass().getResourceAsStream(fxml));
 		} catch(final IOException e) {
 			throw new RuntimeException(e);

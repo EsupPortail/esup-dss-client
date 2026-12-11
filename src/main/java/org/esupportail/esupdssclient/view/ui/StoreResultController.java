@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import java.net.URL;
 import java.text.MessageFormat;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class StoreResultController extends AbstractFeedbackUIOperationController implements Initializable {
 
@@ -55,7 +56,7 @@ public class StoreResultController extends AbstractFeedbackUIOperationController
 		Platform.runLater(() -> {
 			StageHelper.getInstance().setTitle(getApplicationName(), "store.configuration.title");
 			message.setText(StringEscapeUtils.unescapeJava(MessageFormat.format(
-					ResourceBundle.getBundle("bundles/api").getString("store.configuration.header"),
+					I18n.bundle("bundles/api").getString("store.configuration.header"),
 					getApplicationName())));
 		}
 		);

@@ -1,5 +1,6 @@
 package org.esupportail.esupdssclient.dssclient;
 
+import org.esupportail.esupdssclient.i18n.I18n;
 import org.esupportail.esupdssclient.StandaloneUIDisplay;
 import org.esupportail.esupdssclient.UserPreferences;
 import org.esupportail.esupdssclient.api.EsupDSSClientAPI;
@@ -16,14 +17,14 @@ public class DssClientConnectionManager {
 	private static final Logger logger = LoggerFactory.getLogger(DssClientConnectionManager.class);
 
 	public enum ConnectionStatus {
-		CONNECTING("Connexion..."),
-		WAITING_APPROVAL("En attente d'autorisation"),
-		CONNECTED("Lien vérifié · connecté"),
-		DISCONNECTED("Serveur injoignable"),
-		WEBSOCKET_CONFIGURATION_ERROR("WebSocket refusé · HTTP 400/426"),
-		WEBSOCKET_REFUSED("Connexion WebSocket refusée par le serveur"),
-		REVOKING("Révocation en cours..."),
-		REVOCATION_FAILED("Échec de la révocation · réessayez");
+		CONNECTING("association.status.connecting"),
+		WAITING_APPROVAL("association.status.waiting_approval"),
+		CONNECTED("association.status.connected"),
+		DISCONNECTED("association.status.disconnected"),
+		WEBSOCKET_CONFIGURATION_ERROR("association.status.websocket_configuration_error"),
+		WEBSOCKET_REFUSED("association.status.websocket_refused"),
+		REVOKING("association.status.revoking"),
+		REVOCATION_FAILED("association.status.revocation_failed");
 
 		private final String label;
 
@@ -32,16 +33,13 @@ public class DssClientConnectionManager {
 		}
 
 		public String getLabel() {
-			return label;
+			return I18n.text(label);
 		}
 
 		public String getHelp() {
 			return switch (this) {
-			case WEBSOCKET_CONFIGURATION_ERROR -> "Le serveur refuse la négociation WebSocket. "
-					+ "Une configuration du reverse proxy peut empêcher la transmission de l'Upgrade. "
-					+ "Contactez l'administrateur esup-signature ; le détail HTTP figure dans les logs.";
-			case WEBSOCKET_REFUSED -> "Le serveur a répondu en HTTP au lieu d'ouvrir le WebSocket. "
-					+ "Contactez l'administrateur esup-signature ; le statut HTTP figure dans les logs.";
+			case WEBSOCKET_CONFIGURATION_ERROR -> I18n.text("association.status.websocket_configuration_error.help");
+			case WEBSOCKET_REFUSED -> I18n.text("association.status.websocket_refused.help");
 			default -> "";
 			};
 		}

@@ -36,7 +36,7 @@ import java.net.URL;
 import java.security.KeyStore.PasswordProtection;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * Product adapter for {@link ConfiguredKeystore}.
@@ -152,7 +152,7 @@ public class KeystoreProductAdapter implements ProductAdapter {
 		return new SystrayMenuItem() {
 			@Override
 			public String getLabel() {
-				return ResourceBundle.getBundle("bundles/api").getString("systray.menu.manage.keystores");
+				return I18n.bundle("bundles/api").getString("systray.menu.manage.keystores");
 			}
 			
 			@Override

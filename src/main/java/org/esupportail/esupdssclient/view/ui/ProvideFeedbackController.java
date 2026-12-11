@@ -34,6 +34,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.text.MessageFormat;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 public class ProvideFeedbackController extends AbstractFeedbackUIOperationController implements Initializable {
 	
@@ -79,8 +80,8 @@ public class ProvideFeedbackController extends AbstractFeedbackUIOperationContro
 		StageHelper.getInstance().setTitle(getApplicationName(), "feedback.title");
 		Platform.runLater(() ->
 			message.setText(MessageFormat.format(
-				ResourceBundle.getBundle("bundles/api").getString("feedback.message"),
-				ResourceBundle.getBundle("bundles/api").getString("button.report.incident"), getApplicationName())));
+				I18n.bundle("bundles/api").getString("feedback.message"),
+				I18n.bundle("bundles/api").getString("button.report.incident"), getApplicationName())));
 	}
 
 }

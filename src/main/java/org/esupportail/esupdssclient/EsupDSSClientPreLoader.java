@@ -36,6 +36,7 @@ import java.awt.*;
 import java.io.InputStream;
 import java.text.MessageFormat;
 import java.util.ResourceBundle;
+import org.esupportail.esupdssclient.i18n.I18n;
 
 /**
  * JavaFX {@link Preloader} used to display and log error messages during JavaFX startup.
@@ -49,7 +50,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 	
 	public EsupDSSClientPreLoader() {
 		super();
-		resourceBundle = ResourceBundle.getBundle("bundles/api");
+		resourceBundle = I18n.bundle("bundles/api");
 	}
 
 	private AppConfig getConfig() {

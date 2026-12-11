@@ -1,5 +1,6 @@
 package org.esupportail.esupdssclient.dssclient;
 
+import org.esupportail.esupdssclient.i18n.I18n;
 import com.google.gson.Gson;
 import org.esupportail.esupdssclient.EsupDSSClientLauncher;
 import org.esupportail.esupdssclient.UserPreferences;
@@ -58,11 +59,11 @@ public class DssClientPairingService {
 		HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 		logger.info("Pairing endpoint responded with HTTP {}", response.statusCode());
 		if (response.statusCode() < 200 || response.statusCode() >= 300) {
-			throw new IOException("Association refusee par esup-signature (" + response.statusCode() + "): " + response.body());
+			throw new IOException(I18n.text("association.error.refused", response.statusCode(), response.body()));
 		}
 		PairingResponse pairingResponse = gson.fromJson(response.body(), PairingResponse.class);
 		if (pairingResponse == null || pairingResponse.deviceId == null || pairingResponse.secret == null || pairingResponse.websocketUrl == null) {
-			throw new IOException("Reponse d'association incomplete");
+			throw new IOException(I18n.text("association.error.incomplete"));
 		}
 		validateWebsocketUrl(associatedUrl, pairingResponse.websocketUrl);
 		preferences.addDssClientAssociation(new DssClientAssociation(associatedUrl, pairingResponse.deviceId,
@@ -75,7 +76,7 @@ public class DssClientPairingService {
 		URI revokeUri = URI.create(association.getAssociatedUrl() + "/dss-client/api/revoke");
 		logger.info("Revoking DSS client association: POST {}", revokeUri);
 		if (isInsecureScheme(URI.create(association.getAssociatedUrl()).getScheme()) && !isInsecureHttpAllowed()) {
-			throw new IOException("HTTP non sécurisé désactivé ; utilisez -D" + ALLOW_INSECURE_HTTP_PROPERTY + "=true pour le développement");
+			throw new IOException(I18n.text("association.error.http_development", ALLOW_INSECURE_HTTP_PROPERTY));
 		}
 		String timestamp = Instant.now().toString();
 		byte[] nonceBytes = new byte[18];
@@ -99,7 +100,7 @@ public class DssClientPairingService {
 				response.headers().firstValue("Content-Type").orElse(""),
 				response.headers().firstValue("Server").orElse(""));
 		if (response.statusCode() < 200 || response.statusCode() >= 300) {
-			throw new IOException("Révocation refusée par esup-signature (" + response.statusCode() + ")");
+			throw new IOException(I18n.text("association.error.revoke_refused", response.statusCode()));
 		}
 		logger.info("Association revoked on esup-signature for device {}", association.getDeviceId());
 	}
@@ -110,7 +111,7 @@ public class DssClientPairingService {
 			mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
 			return HexFormat.of().formatHex(mac.doFinal(value.getBytes(StandardCharsets.UTF_8)));
 		} catch (GeneralSecurityException e) {
-			throw new IOException("Impossible de signer la demande de révocation", e);
+			throw new IOException(I18n.text("association.error.sign"), e);
 		}
 	}
 
@@ -123,11 +124,10 @@ public class DssClientPairingService {
 		String scheme = pairingUri.getScheme() == null ? null : pairingUri.getScheme().toLowerCase();
 		if (!("http".equals(scheme) || "https".equals(scheme)) || pairingUri.getHost() == null
 					|| pairingUri.getUserInfo() != null || pairingUri.getFragment() != null) {
-			throw new IllegalArgumentException("Veuillez coller l'URL complete fournie par esup-signature");
+			throw new IllegalArgumentException(I18n.text("association.error.url"));
 		}
 		if (isInsecureScheme(scheme) && !isInsecureHttpAllowed()) {
-			throw new IllegalArgumentException("HTTP non sécurisé désactivé ; utilisez -D"
-					+ ALLOW_INSECURE_HTTP_PROPERTY + "=true pour le développement");
+			throw new IllegalArgumentException(I18n.text("association.error.http_development", ALLOW_INSECURE_HTTP_PROPERTY));
 		}
 		StringBuilder root = new StringBuilder();
 		root.append(scheme).append("://");
@@ -143,7 +143,7 @@ public class DssClientPairingService {
 		String contextPath = "";
 		int marker = path == null ? -1 : path.indexOf("/dss-client/pair");
 		if (marker < 0 || !path.endsWith("/dss-client/pair")) {
-			throw new IllegalArgumentException("URL d'association esup-signature invalide");
+			throw new IllegalArgumentException(I18n.text("association.error.invalid_url"));
 		}
 		if (marker > 0) {
 			contextPath = path.substring(0, marker);
@@ -156,7 +156,7 @@ public class DssClientPairingService {
 			URI associated = URI.create(associatedUrl);
 			URI websocket = URI.create(websocketUrl);
 			if (isInsecureScheme(associated.getScheme()) && !isInsecureHttpAllowed()) {
-				throw new IOException("HTTP non sécurisé désactivé");
+				throw new IOException(I18n.text("association.error.http"));
 			}
 			String expectedScheme = "https".equalsIgnoreCase(associated.getScheme()) ? "wss" : "ws";
 			String expectedPath = normalizedPath(associated.getPath()) + "/dss-client/ws";
@@ -166,10 +166,10 @@ public class DssClientPairingService {
 					|| effectivePort(associated) != effectivePort(websocket)
 					|| !expectedPath.equals(normalizedPath(websocket.getPath()))
 					|| websocket.getUserInfo() != null || websocket.getQuery() != null || websocket.getFragment() != null) {
-				throw new IOException("L'adresse WebSocket retournee ne correspond pas a l'instance esup-signature associee");
+				throw new IOException(I18n.text("association.error.websocket_mismatch"));
 			}
 		} catch (IllegalArgumentException e) {
-			throw new IOException("Adresse WebSocket d'association invalide", e);
+			throw new IOException(I18n.text("association.error.websocket"), e);
 		}
 	}
 

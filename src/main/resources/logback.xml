@@ -21,7 +21,7 @@
         </encoder>
     </appender>
 
-    <logger name="org.esupportail.esupdssclient.dssclient" level="debug" />
+    <logger name="org.esupportail.esupdssclient.dssclient" level="info" />
 
     <root level="info">
         <appender-ref ref="STDOUT" />

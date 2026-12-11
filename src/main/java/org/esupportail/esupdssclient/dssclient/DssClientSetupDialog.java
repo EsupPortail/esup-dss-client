@@ -1,8 +1,11 @@
 package org.esupportail.esupdssclient.dssclient;
 
+import org.esupportail.esupdssclient.i18n.I18n;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
@@ -30,6 +33,9 @@ public class DssClientSetupDialog {
 	private static final double DIALOG_HEIGHT = 500;
 
 	private static boolean showing;
+    private static final ButtonType CLOSE = new ButtonType(I18n.text("button.close"), ButtonBar.ButtonData.CANCEL_CLOSE);
+    private static final ButtonType CANCEL = new ButtonType(I18n.text("button.cancel"), ButtonBar.ButtonData.CANCEL_CLOSE);
+    private static final ButtonType OK = new ButtonType(I18n.text("button.ok"), ButtonBar.ButtonData.OK_DONE);
 
 	private final UserPreferences preferences;
 	private final AppConfig appConfig;
@@ -56,31 +62,40 @@ public class DssClientSetupDialog {
 	private void showAssociationsDialog() {
 		Dialog<ButtonType> dialog = new Dialog<>();
 		dialog.setTitle("Esup-DSS-Client");
-		dialog.setHeaderText("Associations à esup-signature");
+		dialog.setHeaderText(I18n.text("associations.title"));
 		dialog.setGraphic(null);
-		dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+		dialog.getDialogPane().getButtonTypes().add(CLOSE);
 		fixDialogSize(dialog);
 		applyButtonStyles(dialog.getDialogPane());
-		dialog.getDialogPane().lookupButton(ButtonType.CLOSE).getStyleClass().add("btn-secondary");
+		dialog.getDialogPane().lookupButton(CLOSE).getStyleClass().add("btn-secondary");
 
-		Label introduction = new Label("Ce client peut être associé simultanément à plusieurs instances esup-signature.");
+		Label introduction = new Label(I18n.text("associations.introduction"));
 		introduction.setWrapText(true);
 		VBox associationRows = new VBox(10);
 		ScrollPane associationList = new ScrollPane(associationRows);
 		associationList.setFitToWidth(true);
+        associationList.setFocusTraversable(false);
 		associationList.setMaxHeight(360);
 		associationList.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
-		Button addAssociation = new Button("Ajouter une association");
+		Button addAssociation = new Button(I18n.text("associations.add"));
 		addAssociation.getStyleClass().add("btn-primary");
-		Button refreshAssociations = new Button("Actualiser");
+        addAssociation.setId("association-add");
+        associationRows.getProperties().put("focusFallback", addAssociation);
+        addAssociation.setAccessibleHelp(I18n.text("associations.steps"));
+		Button refreshAssociations = new Button(I18n.text("associations.refresh"));
 		refreshAssociations.getStyleClass().add("btn-secondary");
-		refreshAssociations.setOnAction(event -> {
-			refreshAssociations.setDisable(true);
+		java.util.concurrent.atomic.AtomicBoolean refreshing = new java.util.concurrent.atomic.AtomicBoolean();
+        refreshAssociations.setOnAction(event -> {
+            if (!refreshing.compareAndSet(false, true)) return;
+            refreshAssociations.setText(I18n.text("associations.refreshing"));
 			CompletableFuture.runAsync(connectionManager::refreshConnections).whenComplete((ignored, error) -> {
 				if (error != null) {
 					logger.warn("Unable to refresh DSS client associations", error);
 				}
-				Platform.runLater(() -> refreshAssociations.setDisable(false));
+				Platform.runLater(() -> {
+                    refreshing.set(false);
+                    refreshAssociations.setText(I18n.text("associations.refresh"));
+                });
 			});
 		});
 		HBox associationActions = new HBox(10, addAssociation, refreshAssociations);
@@ -92,9 +107,10 @@ public class DssClientSetupDialog {
 
 		Runnable refresh = () -> Platform.runLater(() -> refreshAssociationRows(associationRows));
 		connectionManager.addListener(refresh);
-		addAssociation.setOnAction(event -> showPairingDialog());
+		addAssociation.setOnAction(event -> showPairingDialog(dialog.getDialogPane().getScene().getWindow()));
 		dialog.setOnShown(event -> {
 			refreshAssociationRows(associationRows);
+            addAssociation.requestFocus();
 			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
 		});
 
@@ -107,18 +123,26 @@ public class DssClientSetupDialog {
 	}
 
 	private void refreshAssociationRows(VBox associationRows) {
-		associationRows.getChildren().clear();
-		if (preferences.getDssClientAssociations().isEmpty()) {
-			Label welcome = new Label("Bienvenue dans Esup-DSS-Client");
+		// Connection notifications can repeat. Do not remove the focused control unnecessarily.
+        java.util.List<DssClientAssociation> associations = preferences.getDssClientAssociations();
+        java.util.List<String> snapshot = associations.stream()
+                .map(a -> a.getDeviceId() + "|" + a.getAssociatedUrl() + "|" + connectionManager.getStatus(a.getDeviceId()))
+                .toList();
+        if (snapshot.equals(associationRows.getProperties().get("snapshot"))) {
+            return;
+        }
+        associationRows.getProperties().put("snapshot", snapshot);
+        Node focused = associationRows.getScene() == null ? null : associationRows.getScene().getFocusOwner();
+        boolean restoreFocus = isDescendant(focused, associationRows);
+        String focusedId = focused == null ? null : focused.getId();
+        associationRows.getChildren().clear();
+		if (associations.isEmpty()) {
+			Label welcome = new Label(I18n.text("associations.welcome"));
 			welcome.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #212529;");
-			Label explanation = new Label("Aucune instance esup-signature n'est encore associée à ce poste. "
-					+ "L'association permet à esup-signature de transmettre vos demandes de signature à cette application.");
+			Label explanation = new Label(I18n.text("associations.empty"));
 			explanation.setWrapText(true);
 			explanation.setStyle("-fx-text-fill: #343a40;");
-			Label steps = new Label("1. Dans esup-signature, ouvrez votre profil puis la rubrique Esup-DSS-Client.\n\n"
-					+ "2. Cliquez sur « Associer un client » et copiez le lien généré.\n\n"
-					+ "3. Revenez ici, cliquez sur « Ajouter une association » puis collez ce lien.\n\n"
-					+ "4. Reportez dans esup-signature le code à 6 chiffres affiché par le client.");
+			Label steps = new Label(I18n.text("associations.steps"));
 			steps.setWrapText(true);
 			steps.setStyle("-fx-text-fill: #343a40; -fx-font-size: 14px;");
 			VBox onboarding = new VBox(14, welcome, explanation, steps);
@@ -126,18 +150,24 @@ public class DssClientSetupDialog {
 			onboarding.setStyle("-fx-border-color: #ced4da; -fx-border-radius: 7; -fx-background-radius: 7; "
 					+ "-fx-background-color: #f8f9fa;");
 			associationRows.getChildren().add(onboarding);
+            if (restoreFocus) {
+                ((Node) associationRows.getProperties().get("focusFallback")).requestFocus();
+            }
 			return;
 		}
 
-		for (DssClientAssociation association : preferences.getDssClientAssociations()) {
+		for (DssClientAssociation association : associations) {
 			TextField url = new TextField(association.getAssociatedUrl());
 			url.setEditable(false);
+            url.setId("association-url-" + association.getDeviceId());
 			url.setMaxWidth(Double.MAX_VALUE);
 			url.setStyle("-fx-font-weight: bold; -fx-font-size: 14px; -fx-text-fill: #212529; "
 					+ "-fx-control-inner-background: #ffffff; -fx-background-color: #ffffff;");
 			url.setOnMouseClicked(event -> url.selectAll());
 			DssClientConnectionManager.ConnectionStatus connectionStatus = connectionManager.getStatus(association.getDeviceId());
-			Label statusIndicator = new Label("●");
+			url.setAccessibleText(I18n.text("association.url", association.getAssociatedUrl(), connectionStatus.getLabel()));
+            url.setAccessibleHelp(statusHelp(connectionStatus));
+            Label statusIndicator = new Label("●");
 			statusIndicator.setStyle("-fx-text-fill: " + statusColor(connectionStatus) + "; -fx-font-size: 16px;");
 			Label status = new Label(connectionStatus.getLabel());
 			status.setStyle("-fx-text-fill: #343a40; -fx-font-weight: bold;");
@@ -148,10 +178,12 @@ public class DssClientSetupDialog {
 			statusHelp.setStyle("-fx-text-fill: #6c757d; -fx-font-size: 11px;");
 			VBox description = new VBox(5, url, statusLine, statusHelp);
 			if (connectionStatus == DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL) {
-				Label approvalCodeLabel = new Label("Code de validation");
+				Label approvalCodeLabel = new Label(I18n.text("association.code"));
 				TextField approvalCode = new TextField(
 						DssClientApprovalCode.calculate(association.getDeviceId(), association.getSecret()));
 				approvalCode.setEditable(false);
+                approvalCode.setId("association-code-" + association.getDeviceId());
+                approvalCodeLabel.setLabelFor(approvalCode);
 				approvalCode.setAlignment(Pos.CENTER);
 				approvalCode.setPrefColumnCount(6);
 				approvalCode.setMaxWidth(220);
@@ -162,15 +194,19 @@ public class DssClientSetupDialog {
 			}
 			HBox.setHgrow(description, Priority.ALWAYS);
 
-			Button dissociate = new Button("Dissocier");
+			Button dissociate = new Button(I18n.text("association.dissociate"));
 			dissociate.getStyleClass().add("btn-danger");
+            dissociate.setId("association-dissociate-" + association.getDeviceId());
+            dissociate.setAccessibleText(I18n.text("association.dissociate.accessible", association.getAssociatedUrl()));
 			dissociate.setDisable(connectionStatus == DssClientConnectionManager.ConnectionStatus.REVOKING);
-			dissociate.setOnAction(event -> confirmDissociation(association));
+			dissociate.setOnAction(event -> confirmDissociation(association, dissociate.getScene().getWindow()));
 			if (connectionStatus == DssClientConnectionManager.ConnectionStatus.REVOCATION_FAILED) {
-				Button forget = new Button("Oublier l'association sur ce poste");
+				Button forget = new Button(I18n.text("association.forget"));
 				forget.getStyleClass().add("btn-secondary");
 				forget.setWrapText(true);
-				forget.setOnAction(event -> confirmForgetAssociation(association));
+                forget.setId("association-forget-" + association.getDeviceId());
+                forget.setAccessibleText(I18n.text("association.forget.accessible", association.getAssociatedUrl()));
+				forget.setOnAction(event -> confirmForgetAssociation(association, forget.getScene().getWindow()));
 				description.getChildren().add(forget);
 			}
 
@@ -180,40 +216,64 @@ public class DssClientSetupDialog {
 			row.setStyle("-fx-border-color: #ced4da; -fx-border-radius: 7; -fx-background-radius: 7; "
 					+ "-fx-background-color: #f8f9fa;");
 			associationRows.getChildren().add(row);
-		}
-	}
+        }
+        if (restoreFocus) {
+            Node replacement = findById(associationRows, focusedId);
+            if (replacement == null || replacement.isDisabled()) {
+                replacement = (Node) associationRows.getProperties().get("focusFallback");
+            }
+            replacement.requestFocus();
+        }
+    }
 
-	private void confirmDissociation(DssClientAssociation association) {
-		ButtonType dissociate = new ButtonType("Dissocier", ButtonBar.ButtonData.OK_DONE);
+    private static boolean isDescendant(Node node, Parent parent) {
+        for (Node current = node; current != null; current = current.getParent()) {
+            if (current == parent) return true;
+        }
+        return false;
+    }
+
+    private static Node findById(Node node, String id) {
+        if (id == null) return null;
+        if (id.equals(node.getId())) return node;
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                Node found = findById(child, id);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+	private void confirmDissociation(DssClientAssociation association, javafx.stage.Window owner) {
+		ButtonType dissociate = new ButtonType(I18n.text("association.dissociate"), ButtonBar.ButtonData.OK_DONE);
 		Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-				"Dissocier ce client de l'instance suivante ?\n\n" + association.getAssociatedUrl(),
-				dissociate, ButtonType.CANCEL);
-		confirmation.setTitle("Esup-DSS-Client");
-		confirmation.setHeaderText("Confirmer la dissociation");
+				I18n.text("association.dissociate.message", association.getAssociatedUrl()),
+				dissociate, CANCEL);
+		confirmation.initOwner(owner);
+        confirmation.setTitle("Esup-DSS-Client");
+		confirmation.setHeaderText(I18n.text("association.dissociate.title"));
 		confirmation.setGraphic(null);
 		applyButtonStyles(confirmation.getDialogPane());
 		confirmation.getDialogPane().lookupButton(dissociate).getStyleClass().add("btn-danger");
-		confirmation.getDialogPane().lookupButton(ButtonType.CANCEL).getStyleClass().add("btn-secondary");
+		confirmation.getDialogPane().lookupButton(CANCEL).getStyleClass().add("btn-secondary");
 		if (confirmation.showAndWait().filter(dissociate::equals).isPresent()) {
 			connectionManager.revokeAssociation(association);
 		}
 	}
 
-	private void confirmForgetAssociation(DssClientAssociation association) {
-		ButtonType forget = new ButtonType("Oublier sur ce poste", ButtonBar.ButtonData.OK_DONE);
+	private void confirmForgetAssociation(DssClientAssociation association, javafx.stage.Window owner) {
+		ButtonType forget = new ButtonType(I18n.text("association.forget.action"), ButtonBar.ButtonData.OK_DONE);
 		Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-				"Supprimer l'association enregistrée sur ce poste pour :\n\n" + association.getAssociatedUrl()
-						+ "\n\nCette action arrête la connexion et supprime les identifiants locaux. "
-						+ "Elle ne révoque pas l'accès côté serveur. Si l'association y existe encore, "
-						+ "révoquez-la depuis votre profil esup-signature."
-						+ "\n\nVous pourrez ensuite créer une nouvelle association.",
-				forget, ButtonType.CANCEL);
-		confirmation.setTitle("Esup-DSS-Client");
-		confirmation.setHeaderText("Oublier l'association sur ce poste ?");
+				I18n.text("association.forget.message", association.getAssociatedUrl()),
+				forget, CANCEL);
+		confirmation.initOwner(owner);
+        confirmation.setTitle("Esup-DSS-Client");
+		confirmation.setHeaderText(I18n.text("association.forget.title"));
 		confirmation.setGraphic(null);
 		applyButtonStyles(confirmation.getDialogPane());
 		confirmation.getDialogPane().lookupButton(forget).getStyleClass().add("btn-danger");
-		confirmation.getDialogPane().lookupButton(ButtonType.CANCEL).getStyleClass().add("btn-secondary");
+		confirmation.getDialogPane().lookupButton(CANCEL).getStyleClass().add("btn-secondary");
 		if (confirmation.showAndWait().filter(forget::equals).isPresent()) {
 			connectionManager.forgetAssociation(association);
 		}
@@ -230,29 +290,31 @@ public class DssClientSetupDialog {
 
 	private String statusHelp(DssClientConnectionManager.ConnectionStatus status) {
 		return switch (status) {
-		case CONNECTED -> "Le serveur a authentifié cette association.";
-		case WAITING_APPROVAL -> "Le lien est valide ; saisissez le code côté esup-signature.";
-		case CONNECTING -> "Vérification du lien avec le serveur...";
-		case DISCONNECTED -> "Le lien n'a pas pu être vérifié. Le client réessaiera automatiquement.";
+		case CONNECTED -> I18n.text("association.status.connected.help");
+		case WAITING_APPROVAL -> I18n.text("association.status.waiting_approval.help");
+		case CONNECTING -> I18n.text("association.status.connecting.help");
+		case DISCONNECTED -> I18n.text("association.status.disconnected.help");
 		case WEBSOCKET_CONFIGURATION_ERROR, WEBSOCKET_REFUSED -> status.getHelp();
-		case REVOKING -> "La suppression locale attend la confirmation du serveur.";
-		case REVOCATION_FAILED -> "L'association est conservée localement tant que le serveur n'a pas confirmé.";
+		case REVOKING -> I18n.text("association.status.revoking.help");
+		case REVOCATION_FAILED -> I18n.text("association.status.revocation_failed.help");
 		};
 	}
 
-	private void showPairingDialog() {
+	private void showPairingDialog(javafx.stage.Window owner) {
 		Dialog<String> dialog = new Dialog<>();
+        dialog.initOwner(owner);
 		dialog.setTitle("Esup-DSS-Client");
-		dialog.setHeaderText("Nouvelle association à esup-signature");
+		dialog.setHeaderText(I18n.text("association.pair.title"));
 		dialog.setGraphic(null);
-		dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+		dialog.getDialogPane().getButtonTypes().addAll(OK, CANCEL);
 		fixDialogSize(dialog);
 
 		Label instruction = new Label(
-				"Collez l'URL d'association fournie dans votre profil esup-signature :");
+				I18n.text("association.pair.instruction"));
 		instruction.setWrapText(true);
 		TextField pairingUrlField = new TextField();
-		pairingUrlField.setPromptText("https://signature.exemple.fr/dss-client/pair?code=...");
+		instruction.setLabelFor(pairingUrlField);
+        pairingUrlField.setPromptText("https://signature.exemple.fr/dss-client/pair?code=...");
 		pairingUrlField.setMaxWidth(Double.MAX_VALUE);
 		pairingUrlField.setPrefHeight(58);
 		pairingUrlField.setStyle("-fx-font-size: 15px; -fx-text-fill: #111111; "
@@ -261,9 +323,9 @@ public class DssClientSetupDialog {
 		pairingContent.setPadding(new Insets(12, 4, 4, 4));
 		dialog.getDialogPane().setContent(pairingContent);
 		applyButtonStyles(dialog.getDialogPane());
-		dialog.getDialogPane().lookupButton(ButtonType.OK).getStyleClass().add("btn-primary");
-		dialog.getDialogPane().lookupButton(ButtonType.CANCEL).getStyleClass().add("btn-secondary");
-		dialog.setResultConverter(button -> button == ButtonType.OK ? pairingUrlField.getText() : null);
+		dialog.getDialogPane().lookupButton(OK).getStyleClass().add("btn-primary");
+		dialog.getDialogPane().lookupButton(CANCEL).getStyleClass().add("btn-secondary");
+		dialog.setResultConverter(button -> button == OK ? pairingUrlField.getText() : null);
 		dialog.setOnShown(event -> {
 			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
 			pairingUrlField.requestFocus();
@@ -273,10 +335,9 @@ public class DssClientSetupDialog {
 	}
 
 	private void fixDialogSize(Dialog<?> dialog) {
-		dialog.setResizable(false);
+		dialog.setResizable(true);
 		dialog.getDialogPane().setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT);
 		dialog.getDialogPane().setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT);
-		dialog.getDialogPane().setMaxSize(DIALOG_WIDTH, DIALOG_HEIGHT);
 	}
 
 	private void pair(String pairingUrl) {
@@ -287,13 +348,13 @@ public class DssClientSetupDialog {
 				DssClientPairingService.PairingResponse response = pairingService.pair(pairingUrl);
 				connectionManager.refreshConnections();
 				String warning = pairingUrl.trim().toLowerCase().startsWith("http://")
-						? "\n\nAttention : HTTP ne protège pas l'association contre une interception réseau."
+						? I18n.text("association.http.warning")
 						: "";
-				promptWindow.showApprovalCode("Association à autoriser",
-						"Le client a été enregistré. Revenez dans votre profil esup-signature, puis saisissez ce code :",
-						response.getApprovalCode(), "Identifiant : " + response.getDeviceId() + warning);
+				promptWindow.showApprovalCode(I18n.text("association.approval.title"),
+						I18n.text("association.approval.message"),
+						response.getApprovalCode(), I18n.text("association.device", response.getDeviceId()) + warning);
 			} catch (Exception e) {
-				promptWindow.showInformation("Association impossible", e.getMessage());
+				promptWindow.showInformation(I18n.text("association.failure.title"), e.getMessage());
 			}
 		});
 	}
