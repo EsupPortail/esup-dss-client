@@ -13,6 +13,8 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.api.Product;
+import org.esupportail.esupdssclient.api.ConfiguredKeystore;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
@@ -28,6 +30,7 @@ import java.util.prefs.Preferences;
 
 public class UserPreferences {
 
+	private static final String LAST_SIGNING_PRODUCT = "org.esupportail.esupdssclient.lastSigningProduct";
 	private static final String LANGUAGE = "org.esupportail.esupdssclient.language";
 	private static final String DRIVER = "org.esupportail.esupdssclient.driver";
 	private static final String CERT_ID = "org.esupportail.esupdssclient.certId";
@@ -118,6 +121,28 @@ public class UserPreferences {
         }
         this.language = language;
     }
+
+	public void setLastSigningProduct(Product product) {
+		prefs.put(LAST_SIGNING_PRODUCT, signingProductId(product));
+	}
+
+	public Product getLastSigningProduct(List<Product> products) {
+		String lastProductId = prefs.get(LAST_SIGNING_PRODUCT, null);
+		for (Product product : products) {
+			if (product.isEnabled() && signingProductId(product).equals(lastProductId)) {
+				return product;
+			}
+		}
+		return null;
+	}
+
+	private String signingProductId(Product product) {
+		if (product instanceof ConfiguredKeystore) {
+			ConfiguredKeystore configuredKeystore = (ConfiguredKeystore) product;
+			return product.getClass().getName() + ":" + configuredKeystore.getType() + ":" + configuredKeystore.getUrl();
+		}
+		return product.getClass().getName();
+	}
 
 	public void setDriver(String driver) {
 		if(driver != null) {

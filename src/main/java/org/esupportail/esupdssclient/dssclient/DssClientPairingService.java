@@ -87,8 +87,7 @@ public class DssClientPairingService {
 		payload.put("deviceId", association.getDeviceId());
 		payload.put("timestamp", timestamp);
 		payload.put("nonce", nonce);
-		payload.put("signature", signature(association.getSecret(),
-				association.getDeviceId() + "|" + timestamp + "|" + nonce));
+		payload.put("signature", revokeSignature(association.getSecret(), association.getDeviceId(), timestamp, nonce));
 
 		HttpRequest request = HttpRequest.newBuilder(revokeUri)
 				.header("Content-Type", "application/json")
@@ -105,7 +104,8 @@ public class DssClientPairingService {
 		logger.info("Association revoked on esup-signature for device {}", association.getDeviceId());
 	}
 
-	private String signature(String secret, String value) throws IOException {
+	static String revokeSignature(String secret, String deviceId, String timestamp, String nonce) throws IOException {
+		String value = "dss-client:v2|revoke|" + deviceId + "|" + timestamp + "|" + nonce;
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
 			mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

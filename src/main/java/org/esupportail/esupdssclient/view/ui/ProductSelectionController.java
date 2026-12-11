@@ -14,6 +14,7 @@
 package org.esupportail.esupdssclient.view.ui;
 
 import javafx.application.Platform;
+import org.esupportail.esupdssclient.UserPreferences;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.scene.control.Button;
@@ -49,9 +50,15 @@ public class ProductSelectionController extends AbstractUIOperationController<Pr
 
 	private ToggleGroup product;
 
+	private UserPreferences userPreferences;
+
 	@Override
 	public void initialize(URL location, ResourceBundle resources) {
-		select.setOnAction(e -> signalEnd(getSelectedProduct()));
+		select.setOnAction(e -> {
+			Product selectedProduct = getSelectedProduct();
+			userPreferences.setLastSigningProduct(selectedProduct);
+			signalEnd(selectedProduct);
+		});
 		cancel.setOnAction(e -> signalUserCancel());
 
 		product = new ToggleGroup();
@@ -65,6 +72,7 @@ public class ProductSelectionController extends AbstractUIOperationController<Pr
 	@Override
 	public final void init(Object... params) {
 		final EsupDSSClientAPI api = (EsupDSSClientAPI) params[3];
+		userPreferences = new UserPreferences(api.getAppConfig().getApplicationName());
 		StageHelper.getInstance().setTitle(api.getAppConfig().getApplicationName(),
 				"product.selection.title");
 
@@ -73,6 +81,7 @@ public class ProductSelectionController extends AbstractUIOperationController<Pr
 					.format(I18n.bundle("bundles/api").getString("product.selection.header"), params[0]));
 			@SuppressWarnings("unchecked")
 			final List<Product> products = (List<Product>) params[2];
+			final Product lastProduct = userPreferences.getLastSigningProduct(products);
 			final List<RadioButton> radioButtons = new ArrayList<>(products.size());
 
 			for (final Product p : products) {
@@ -81,6 +90,7 @@ public class ProductSelectionController extends AbstractUIOperationController<Pr
 				button.setUserData(p);
 				button.setMnemonicParsing(false);
 				button.setDisable(!p.isEnabled());
+				button.setSelected(p == lastProduct);
 				radioButtons.add(button);
 			}
 

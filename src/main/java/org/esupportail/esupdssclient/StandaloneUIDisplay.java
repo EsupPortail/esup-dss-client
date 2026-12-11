@@ -26,6 +26,9 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
+import org.esupportail.esupdssclient.dssclient.DssClientDocument;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
@@ -356,7 +359,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 		return fileChooser.showOpenDialog(blockingStage);
 	}
 
-	public boolean confirmDssClientSignature(String documentName, String origin) throws InterruptedException {
+	public boolean confirmDssClientSignature(List<List<DssClientDocument>> documents, String origin) throws InterruptedException {
 		CountDownLatch latch = new CountDownLatch(1);
 		AtomicBoolean accepted = new AtomicBoolean(false);
 		AtomicBoolean completed = new AtomicBoolean(false);
@@ -369,13 +372,40 @@ public class StandaloneUIDisplay implements UIDisplay {
 			Label header = new Label(I18n.text("signing.confirm.title"));
 			header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
 			header.setWrapText(true);
-			Label document = new Label(I18n.text("signing.document", documentName == null ? "" : documentName));
-			document.setWrapText(true);
+			int fileCount = documents.stream().mapToInt(List::size).sum();
+			Label count = new Label(I18n.text("signing.documents.count", documents.size(), fileCount));
+			count.setId("signing-document-count");
+			VBox documentList = new VBox(10);
+			documentList.setId("signing-documents");
+			for (int index = 0; index < documents.size(); index++) {
+				VBox groupList = new VBox(8);
+				Label groupTitle = new Label(I18n.text("signing.documents.group", index + 1));
+				groupList.getChildren().add(groupTitle);
+				for (DssClientDocument document : documents.get(index)) {
+					Label name = new Label(document.getName());
+					name.setWrapText(true);
+					TextField fingerprint = new TextField(document.getSha256());
+					fingerprint.setEditable(false);
+					fingerprint.setPrefColumnCount(64);
+					Label fingerprintLabel = new Label(I18n.text("signing.documents.sha256"));
+					fingerprintLabel.setLabelFor(fingerprint);
+					fingerprint.setAccessibleText(document.getName() + " — " + fingerprintLabel.getText());
+					groupList.getChildren().add(new VBox(4, name, fingerprintLabel, fingerprint));
+				}
+				documentList.getChildren().add(groupList);
+			}
+			ScrollPane documentScroll = new ScrollPane(documentList);
+			documentScroll.setFitToWidth(true);
+			VBox.setVgrow(documentScroll, javafx.scene.layout.Priority.ALWAYS);
+			Label explanation = new Label(I18n.text("signing.documents.explanation"));
+			explanation.setWrapText(true);
 			Label provenance = new Label(I18n.text("signing.origin", origin == null ? "esup-signature" : origin));
 			provenance.setWrapText(true);
 
 			Button cancel = new Button(I18n.text("button.cancel"));
 			Button confirm = new Button(DssClientSigningStep.CONFIRMATION.getButtonLabel());
+			confirm.setId("signing-confirm");
+			cancel.setId("signing-cancel");
 			cancel.getStyleClass().add("btn-secondary");
 			confirm.getStyleClass().add("btn-success");
 			cancel.setCancelButton(true);
@@ -387,7 +417,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			actions.getStyleClass().add("btn-container");
 			actions.setAlignment(Pos.CENTER_RIGHT);
 			installDssClientProgressFeedback(confirm, actions);
-			content.getChildren().addAll(header, document, provenance);
+			content.getChildren().addAll(header, provenance, count, documentScroll, explanation);
 			root.setCenter(content);
 			root.setBottom(actions);
 

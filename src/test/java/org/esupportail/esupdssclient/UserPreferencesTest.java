@@ -4,6 +4,11 @@ import org.esupportail.esupdssclient.dssclient.DssClientAssociation;
 import org.esupportail.esupdssclient.dssclient.secret.PreferencesSecretStore;
 import org.esupportail.esupdssclient.dssclient.secret.SecretStore;
 import org.junit.Test;
+import org.esupportail.esupdssclient.api.ConfiguredKeystore;
+import org.esupportail.esupdssclient.api.OpenSC;
+import java.util.List;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 
 import java.util.UUID;
 import java.util.prefs.Preferences;
@@ -20,6 +25,37 @@ public class UserPreferencesTest {
 	private static final String WEBSOCKET_URL = "org.esupportail.esupdssclient.dssClient.websocketUrl";
 	private static final String ASSOCIATED_URL = "org.esupportail.esupdssclient.dssClient.associatedUrl";
 	private static final String ASSOCIATIONS = "org.esupportail.esupdssclient.dssClient.associations";
+
+	@Test
+	public void shouldRestoreLastAvailableSigningProduct() throws Exception {
+		String applicationName = applicationName();
+		Preferences storedPreferences = Preferences.userRoot().node(applicationName);
+		try {
+			UserPreferences preferences = new UserPreferences(applicationName);
+			OpenSC openSC = new OpenSC("1", true);
+			assertNull(preferences.getLastSigningProduct(List.of(openSC)));
+			preferences.setLastSigningProduct(openSC);
+
+			UserPreferences reloaded = new UserPreferences(applicationName);
+			OpenSC updatedOpenSC = new OpenSC("2", true);
+			assertSame(updatedOpenSC, reloaded.getLastSigningProduct(List.of(updatedOpenSC)));
+			assertNull(reloaded.getLastSigningProduct(List.of(new OpenSC("2", false))));
+			assertNull(reloaded.getLastSigningProduct(List.of()));
+
+			ConfiguredKeystore first = new ConfiguredKeystore();
+			first.setUrl("file:/first/certificate.p12");
+			ConfiguredKeystore second = new ConfiguredKeystore();
+			second.setUrl("file:/second/certificate.p12");
+			reloaded.setLastSigningProduct(second);
+			UserPreferences next = new UserPreferences(applicationName);
+			assertSame(second, next.getLastSigningProduct(List.of(first, second, updatedOpenSC)));
+			assertNull(next.getLastSigningProduct(List.of(first)));
+			next.clear();
+			assertNull(new UserPreferences(applicationName).getLastSigningProduct(List.of(second)));
+		} finally {
+			storedPreferences.removeNode();
+		}
+	}
 
 	@Test
 	public void shouldRejectLegacyCredentialWithoutAssociatedUrl() throws Exception {

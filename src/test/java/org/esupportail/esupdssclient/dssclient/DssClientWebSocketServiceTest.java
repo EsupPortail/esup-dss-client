@@ -31,6 +31,22 @@ import static org.mockito.Mockito.*;
 public class DssClientWebSocketServiceTest {
 
 	@Test
+	public void sendsHelloWithV2Signature() throws Exception {
+		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device-id");
+		try {
+			context.service.onOpen(context.webSocket);
+			JsonObject hello = lastSentMessage(context.webSocket);
+			assertEquals("hello", hello.get("type").getAsString());
+			assertEquals("device-id", hello.get("deviceId").getAsString());
+			assertEquals(DssClientWebSocketService.helloSignature("secret", "device-id",
+					hello.get("timestamp").getAsString(), hello.get("nonce").getAsString()),
+					hello.get("signature").getAsString());
+		} finally {
+			context.service.stop();
+		}
+	}
+
+	@Test
 	public void repeatedUpgradeRefusalsStaySilentAndRecoverOnOpen() throws Exception {
 		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device-id");
 		DssClientWebSocketService service = spy(context.service);
@@ -207,12 +223,31 @@ public class DssClientWebSocketServiceTest {
 	}
 
 	@Test
+	public void invalidDocumentMetadataNeverReachesConfirmationOrKey() throws Exception {
+		for (String metadata : List.of("", ",\"documents\":[]",
+				",\"documents\":[[{\"name\":\"contract.pdf\",\"sha256\":\"invalid\"}]]")) {
+			WebSocketContext context = context();
+			try {
+				context.service.handleSignRequest(JsonParser.parseString(
+						"{\"sessionId\":\"session-1\",\"correlationId\":\"invalid-documents\",\"dataToSign\":\"dW4=\""
+								+ metadata + "}").getAsJsonObject());
+				verify(context.uiDisplay, never()).confirmDssClientSignature(any(), any());
+				verify(context.api, never()).sign(any(SignatureRequest.class));
+				verify(context.api, never()).signBatch(any(SignatureBatchRequest.class));
+				assertEquals("error", lastSentMessage(context.webSocket).get("type").getAsString());
+			} finally {
+				context.service.stop();
+			}
+		}
+	}
+
+	@Test
 	public void rejectsSignRequestForAnotherSession() throws Exception {
 		WebSocketContext context = context();
 
 		context.service.handleSignRequest(JsonParser.parseString(
 				"{\"type\":\"sign_request\",\"sessionId\":\"other\",\"correlationId\":\"wrong\","
-						+ "\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
+						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
 		assertEquals("client.invalid_session", lastSentMessage(context.webSocket).get("errorCode").getAsString());
 		verify(context.api, never()).sign(any(SignatureRequest.class));
@@ -232,8 +267,15 @@ public class DssClientWebSocketServiceTest {
 
 		context.service.handleSignRequest(JsonParser.parseString(
 				"{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"batch-1\","
-						+ "\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
+						+ "\"documents\":[[{\"name\":\"first.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],[{\"name\":\"second.pdf\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]],\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
+		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		assertEquals(2, documents.getValue().size());
+		assertEquals("first.pdf", documents.getValue().get(0).get(0).getName());
+		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
+		assertEquals("second.pdf", documents.getValue().get(1).get(0).getName());
+		assertEquals("b".repeat(64), documents.getValue().get(1).get(0).getSha256());
 		verify(context.api, times(1)).signBatch(any(SignatureBatchRequest.class));
 		verify(context.api, never()).sign(any(SignatureRequest.class));
 		JsonObject response = lastSentMessage(context.webSocket);
@@ -259,7 +301,7 @@ public class DssClientWebSocketServiceTest {
 
 		context.service.handleSignRequest(JsonParser.parseString(
 				"{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"scalar-1\","
-						+ "\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
+						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
 		verify(context.api, times(1)).sign(any(SignatureRequest.class));
 		verify(context.api, never()).signBatch(any(SignatureBatchRequest.class));
@@ -267,7 +309,48 @@ public class DssClientWebSocketServiceTest {
 		assertEquals("sign_response", response.get("type").getAsString());
 		assertEquals("c2NhbGFyLXNpZ25hdHVyZQ==", response.get("signatureValue").getAsString());
 		assertFalse(response.has("signatureValues"));
-		verify(context.uiDisplay).confirmDssClientSignature(null, "https://signature.example.org");
+		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		assertEquals(1, documents.getValue().size());
+		assertEquals("document.pdf", documents.getValue().get(0).get(0).getName());
+		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
+	}
+
+	@Test
+	public void groupedDocumentsUseOneSignatureAndReachConfirmationInOrder() throws Exception {
+		WebSocketContext context = context();
+		SignatureValue signature = new SignatureValue(SignatureAlgorithm.RSA_SHA256,
+				"container-signature".getBytes(StandardCharsets.UTF_8));
+		when(context.api.sign(any(SignatureRequest.class))).thenReturn(
+				new Execution<>(new SignatureResponse(signature, null, null)));
+		JsonObject message = new JsonObject();
+		message.addProperty("sessionId", "session-1");
+		message.addProperty("correlationId", "container");
+		message.addProperty("dataToSign", "dW4=");
+		JsonArray files = new JsonArray();
+		for (String name : List.of("convention.pdf", "annexe.pdf")) {
+			JsonObject file = new JsonObject();
+			file.addProperty("name", name);
+			file.addProperty("sha256", "a".repeat(64));
+			files.add(file);
+		}
+		JsonArray groups = new JsonArray();
+		groups.add(files);
+		message.add("documents", groups);
+		try {
+			context.service.handleSignRequest(message);
+			verify(context.api).sign(any(SignatureRequest.class));
+			verify(context.api, never()).signBatch(any(SignatureBatchRequest.class));
+			org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
+			verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+			assertEquals(1, documents.getValue().size());
+			assertEquals(2, documents.getValue().get(0).size());
+			assertEquals("convention.pdf", documents.getValue().get(0).get(0).getName());
+			assertEquals("annexe.pdf", documents.getValue().get(0).get(1).getName());
+			assertEquals("sign_response", lastSentMessage(context.webSocket).get("type").getAsString());
+		} finally {
+			context.service.stop();
+		}
 	}
 
 	@Test
@@ -280,10 +363,14 @@ public class DssClientWebSocketServiceTest {
 
 		context.service.handleSignRequest(JsonParser.parseString(
 				"{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"origin\","
-						+ "\"origin\":\"https://attacker.example\",\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}")
+						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"origin\":\"https://attacker.example\",\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}")
 				.getAsJsonObject());
 
-		verify(context.uiDisplay).confirmDssClientSignature(null, "https://signature.example.org");
+		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		assertEquals(1, documents.getValue().size());
+		assertEquals("document.pdf", documents.getValue().get(0).get(0).getName());
+		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
 	}
 
 	@Test
@@ -306,7 +393,7 @@ public class DssClientWebSocketServiceTest {
 
 		context.service.onText(context.webSocket,
 				"{\"type\":\"sign_request\",\"correlationId\":\"unauthenticated\","
-						+ "\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}", true);
+						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}", true);
 
 		verify(context.api, never()).sign(any(SignatureRequest.class));
 		JsonObject response = lastSentMessage(context.webSocket);
@@ -339,7 +426,7 @@ public class DssClientWebSocketServiceTest {
 
 		context.service.handleSignRequest(JsonParser.parseString(
 				"{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"batch-error\","
-						+ "\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
+						+ "\"documents\":[[{\"name\":\"first.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],[{\"name\":\"second.pdf\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]],\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
 		JsonObject response = lastSentMessage(context.webSocket);
 		assertEquals("error", response.get("type").getAsString());

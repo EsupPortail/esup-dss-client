@@ -291,7 +291,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		hello.put("deviceId", deviceId);
 		hello.put("timestamp", timestamp);
 		hello.put("nonce", nonce);
-		hello.put("signature", hmacHex(association.getSecret(), deviceId + "|" + timestamp + "|" + nonce));
+		hello.put("signature", helloSignature(association.getSecret(), deviceId, timestamp, nonce));
 		logger.info("Sending DSS client hello for device {} at {}", maskDeviceId(deviceId), timestamp);
 		socket.sendText(gson.toJson(hello), true).whenComplete((ignored, error) -> {
 			if (error != null) {
@@ -454,10 +454,11 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		try {
 			boolean batchRequest = message.has("dataToSign") && message.get("dataToSign").isJsonArray();
 			List<ToBeSigned> valuesToSign = parseDataToSign(message);
+			List<List<DssClientDocument>> documents = DssClientDocument.parse(message, valuesToSign.size());
 			logger.info("Processing sign_request correlationId={}, documentName={}, origin={}, signatureCount={}",
 					correlationId, documentContext.documentName(), documentContext.origin(), valuesToSign.size());
 			uiDisplay.setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.CONFIRMATION);
-			if (!confirmSignature(documentContext.documentName(), documentContext.origin())) {
+			if (!confirmSignature(documents, documentContext.origin())) {
 				logger.info("User cancelled sign_request correlationId={}", correlationId);
 				send(Map.of("type", "user_cancel", "sessionId", sessionId, "correlationId", correlationId));
 				finishWssUiFlow();
@@ -575,8 +576,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 	}
 
-	private boolean confirmSignature(String documentName, String origin) throws InterruptedException {
-		return uiDisplay.confirmDssClientSignature(documentName, origin);
+	private boolean confirmSignature(List<List<DssClientDocument>> documents, String origin) throws InterruptedException {
+		return uiDisplay.confirmDssClientSignature(documents, origin);
 	}
 
 	void showInformation(String title, String message) {
@@ -670,7 +671,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
-	private String hmacHex(String secret, String data) {
+	static String helloSignature(String secret, String deviceId, String timestamp, String nonce) {
+		String data = "dss-client:v2|hello|" + deviceId + "|" + timestamp + "|" + nonce;
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
 			mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
