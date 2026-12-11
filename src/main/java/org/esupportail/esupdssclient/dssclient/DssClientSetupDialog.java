@@ -17,11 +17,14 @@ import javafx.scene.layout.VBox;
 import org.esupportail.esupdssclient.UserPreferences;
 import org.esupportail.esupdssclient.StageCentering;
 import org.esupportail.esupdssclient.api.AppConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 public class DssClientSetupDialog {
+	private static final Logger logger = LoggerFactory.getLogger(DssClientSetupDialog.class);
 
 	private static final double DIALOG_WIDTH = 700;
 	private static final double DIALOG_HEIGHT = 500;
@@ -69,8 +72,21 @@ public class DssClientSetupDialog {
 		associationList.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
 		Button addAssociation = new Button("Ajouter une association");
 		addAssociation.getStyleClass().add("btn-primary");
+		Button refreshAssociations = new Button("Actualiser");
+		refreshAssociations.getStyleClass().add("btn-secondary");
+		refreshAssociations.setOnAction(event -> {
+			refreshAssociations.setDisable(true);
+			CompletableFuture.runAsync(connectionManager::refreshConnections).whenComplete((ignored, error) -> {
+				if (error != null) {
+					logger.warn("Unable to refresh DSS client associations", error);
+				}
+				Platform.runLater(() -> refreshAssociations.setDisable(false));
+			});
+		});
+		HBox associationActions = new HBox(10, addAssociation, refreshAssociations);
+		associationActions.setAlignment(Pos.CENTER_LEFT);
 
-		VBox content = new VBox(14, associationList, addAssociation, introduction);
+		VBox content = new VBox(14, associationList, associationActions, introduction);
 		content.setPadding(new Insets(4));
 		dialog.getDialogPane().setContent(content);
 
