@@ -13,6 +13,7 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.animation.PauseTransition;
 import javafx.application.Preloader;
 import javafx.event.EventHandler;
@@ -76,6 +77,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 	
 	@Override
 	public void start(Stage primaryStage) throws Exception {
+        AccessKitWindow.install();
 		if(getConfig().isShowSplashScreen()) {
 			InputStream inputStream = EsupDSSClientPreLoader.class.getResourceAsStream("/images/logo.png");
 			final ImageView splash = new ImageView(new Image(inputStream));

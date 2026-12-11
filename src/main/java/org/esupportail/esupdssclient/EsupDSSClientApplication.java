@@ -13,6 +13,7 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.control.Alert.AlertType;
@@ -54,6 +55,7 @@ public class EsupDSSClientApplication extends Application {
 
 	@Override
 	public void start(Stage primaryStage) throws Exception {
+        AccessKitWindow.install();
 		Platform.setImplicitExit(false);
 
 		final StandaloneUIDisplay uiDisplay = new StandaloneUIDisplay();

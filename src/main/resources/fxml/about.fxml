@@ -31,7 +31,7 @@
                 <Label fx:id="applicationVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="2" />
                 <Label alignment="CENTER_RIGHT" minWidth="-Infinity" prefWidth="300.0" styleClass="message" text="%about.openscVersion" textAlignment="RIGHT" GridPane.columnIndex="0" GridPane.rowIndex="3" />
                 <Label fx:id="openscVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="3" />
-                <Hyperlink fx:id="hyperlink" style="-fx-border-color: rgba(255, 255, 255, 0);" text="https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="4" />
+                <Hyperlink fx:id="hyperlink" text="https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="4" />
                 <Label fx:id="footer" prefWidth="600.0" text="European Union Public Licence (EUPL) v1.2" GridPane.columnSpan="2" GridPane.rowIndex="5" />
 			</children>
          <columnConstraints>

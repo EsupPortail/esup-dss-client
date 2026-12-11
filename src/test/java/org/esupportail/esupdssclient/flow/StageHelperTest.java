@@ -1,36 +1,38 @@
 package org.esupportail.esupdssclient.flow;
 
 import org.junit.Before;
+import org.junit.After;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
 
-import java.util.MissingResourceException;
 import java.util.ResourceBundle;
 
 import static org.junit.Assert.assertEquals;
-import static org.mockito.Mockito.when;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest({ResourceBundle.class, StageHelper.class})
 public class StageHelperTest {
 
-	private ResourceBundle rb;
+	private ResourceBundle previousBundle;
+    private String previousTitle;
 	private StageHelper sh;
 	private static final String KEY_EXISTS = "key.exists";
 	private static final String KEY_DOES_NOT_EXISTS = "key.does.not.exist";
 
 	@Before
 	public void init() {
-		rb = PowerMockito.mock(ResourceBundle.class);
-		PowerMockito.when(rb.getString(KEY_EXISTS)).thenReturn("ok");
-		PowerMockito.when(rb.getString(KEY_DOES_NOT_EXISTS))
-				.thenThrow(new MissingResourceException("dummy1", "dummy2", "dummy3"));
-		sh = PowerMockito.spy(StageHelper.getInstance());
-		when(sh.getBundle()).thenReturn(rb);
+        sh = StageHelper.getInstance();
+        previousBundle = sh.getBundle();
+        previousTitle = sh.getTitle();
+        sh.setBundle(new java.util.ListResourceBundle() {
+            @Override protected Object[][] getContents() {
+                return new Object[][]{{KEY_EXISTS, "ok"}};
+            }
+        });
 	}
+
+    @After
+    public void restoreSingleton() {
+        sh.setBundle(previousBundle);
+        sh.setTitle(previousTitle);
+    }
 
 	@Test
 	public void testApplicationNameIsNull() {

@@ -32,7 +32,7 @@
     <center>
     	<BorderPane>
     		<center>
-        		<ListView fx:id="listView" prefHeight="200.0" minHeight="200.0" minWidth="400.0" BorderPane.alignment="CENTER" />
+                <ListView fx:id="listView" accessibleText="%key.selection.title" prefHeight="200.0" minHeight="200.0" minWidth="400.0" BorderPane.alignment="CENTER" />
         	</center>
         </BorderPane>
     </center>

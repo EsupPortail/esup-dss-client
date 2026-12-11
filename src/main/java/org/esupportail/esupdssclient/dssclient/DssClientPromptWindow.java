@@ -1,6 +1,7 @@
 package org.esupportail.esupdssclient.dssclient;
 
 import org.esupportail.esupdssclient.i18n.I18n;
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -18,6 +19,11 @@ import org.esupportail.esupdssclient.StageCentering;
 public class DssClientPromptWindow {
 
 	private Stage stage;
+    private javafx.stage.Window owner;
+
+    public void setOwner(javafx.stage.Window owner) {
+        this.owner = owner;
+    }
 
 	public void showInformation(String title, String message) {
 		Platform.runLater(() -> {
@@ -93,6 +99,7 @@ public class DssClientPromptWindow {
 	private void ensureStage() {
 		if (stage == null) {
 			stage = new Stage();
+            if (owner != null) stage.initOwner(owner);
 			stage.setTitle("Esup-DSS-Client");
 			stage.setAlwaysOnTop(true);
 			stage.setOnShown(event -> StageCentering.centerOnPointerScreen(stage));
@@ -128,6 +135,7 @@ public class DssClientPromptWindow {
 		stage.setTitle(title);
 		stage.sizeToScene();
 		stage.show();
+        AccessKitWindow.attach(stage);
 		StageCentering.ensureVisible(stage);
 		stage.toFront();
 	}

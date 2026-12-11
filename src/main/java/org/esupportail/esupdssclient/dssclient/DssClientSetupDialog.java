@@ -1,6 +1,7 @@
 package org.esupportail.esupdssclient.dssclient;
 
 import org.esupportail.esupdssclient.i18n.I18n;
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -74,6 +75,7 @@ public class DssClientSetupDialog {
 		VBox associationRows = new VBox(10);
 		ScrollPane associationList = new ScrollPane(associationRows);
 		associationList.setFitToWidth(true);
+        associationList.setAccessibleText(I18n.text("associations.title"));
         associationList.setFocusTraversable(false);
 		associationList.setMaxHeight(360);
 		associationList.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
@@ -109,6 +111,8 @@ public class DssClientSetupDialog {
 		connectionManager.addListener(refresh);
 		addAssociation.setOnAction(event -> showPairingDialog(dialog.getDialogPane().getScene().getWindow()));
 		dialog.setOnShown(event -> {
+            promptWindow.setOwner(dialog.getDialogPane().getScene().getWindow());
+            AccessKitWindow.attach(dialog.getDialogPane().getScene().getWindow());
 			refreshAssociationRows(associationRows);
             addAssociation.requestFocus();
 			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
@@ -170,6 +174,8 @@ public class DssClientSetupDialog {
             Label statusIndicator = new Label("●");
 			statusIndicator.setStyle("-fx-text-fill: " + statusColor(connectionStatus) + "; -fx-font-size: 16px;");
 			Label status = new Label(connectionStatus.getLabel());
+            status.setId("association-status-" + association.getDeviceId());
+            AccessKitWindow.liveStatus(status);
 			status.setStyle("-fx-text-fill: #343a40; -fx-font-weight: bold;");
 			HBox statusLine = new HBox(6, statusIndicator, status);
 			statusLine.setAlignment(Pos.CENTER_LEFT);
@@ -251,6 +257,7 @@ public class DssClientSetupDialog {
 				I18n.text("association.dissociate.message", association.getAssociatedUrl()),
 				dissociate, CANCEL);
 		confirmation.initOwner(owner);
+        confirmation.setOnShown(event -> AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow()));
         confirmation.setTitle("Esup-DSS-Client");
 		confirmation.setHeaderText(I18n.text("association.dissociate.title"));
 		confirmation.setGraphic(null);
@@ -268,6 +275,7 @@ public class DssClientSetupDialog {
 				I18n.text("association.forget.message", association.getAssociatedUrl()),
 				forget, CANCEL);
 		confirmation.initOwner(owner);
+        confirmation.setOnShown(event -> AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow()));
         confirmation.setTitle("Esup-DSS-Client");
 		confirmation.setHeaderText(I18n.text("association.forget.title"));
 		confirmation.setGraphic(null);
@@ -327,6 +335,7 @@ public class DssClientSetupDialog {
 		dialog.getDialogPane().lookupButton(CANCEL).getStyleClass().add("btn-secondary");
 		dialog.setResultConverter(button -> button == OK ? pairingUrlField.getText() : null);
 		dialog.setOnShown(event -> {
+            AccessKitWindow.attach(dialog.getDialogPane().getScene().getWindow());
 			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
 			pairingUrlField.requestFocus();
 		});

@@ -13,6 +13,7 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import eu.europa.esig.dss.token.PasswordInputCallback;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
@@ -71,6 +72,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 	private volatile DssClientSigningStep dssClientSigningStep;
 	
 	public StandaloneUIDisplay() {
+        AccessKitWindow.install();
 		this.blockingContainer = new BorderPane();
 		this.nonBlockingContainer = new BorderPane();
 		this.blockingStage = createStage(true, null, blockingContainer);

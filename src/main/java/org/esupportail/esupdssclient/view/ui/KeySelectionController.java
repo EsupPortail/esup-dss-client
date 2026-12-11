@@ -91,13 +91,22 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
         this.back.setOnAction(e -> this.signalEndWithStatus(CoreOperationStatus.BACK));
 
         this.listView.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
+        org.esupportail.esupdssclient.accessibility.AccessKitWindow.itemText(listView, key -> {
+            CertificateToken token = key.getCertificate();
+            java.text.DateFormat format = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG,
+                    org.esupportail.esupdssclient.i18n.I18n.locale());
+            return DSSASN1Utils.getSubjectCommonName(token) + "\n"
+                    + MessageFormat.format(resources.getString("key.selection.issuer.usage"),
+                            DSSASN1Utils.get(token.getIssuerX500Principal()).get("2.5.4.3"), createKeyUsageString(token, resources)) + "\n"
+                    + MessageFormat.format(resources.getString("key.selection.validity"), format.format(token.getNotBefore()), format.format(token.getNotAfter()));
+        });
         this.listView.setCellFactory(param -> {
             return new ListCell<DSSPrivateKeyEntry>() {
 
                 @Override
                 protected void updateItem(final DSSPrivateKeyEntry k, final boolean bln) {
                     super.updateItem(k, bln);
-                    if (k != null) {
+                    if (k != null && !bln) {
                         final CertificateToken certificateToken = k.getCertificate();
 
                         final Label lSubject = new Label();
@@ -153,6 +162,10 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
 
                         final HBox hBox = new HBox(vBoxLeft, vBox);
                         this.setGraphic(hBox);
+                        this.setAccessibleText(lSubject.getText() + "\n" + lEmitter.getText() + "\n" + lValidity.getText());
+                    } else {
+                        this.setGraphic(null);
+                        this.setAccessibleText(null);
                     }
                 }
 

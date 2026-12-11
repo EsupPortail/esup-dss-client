@@ -191,16 +191,33 @@ ScrollPane {
     -fx-progress-color: #198754;
 }
 
-/* A two-colour outline remains visible on both light and dark control backgrounds. */
-.button:focused,
-.toggle-button:focused,
-.text-field:focused,
-.check-box:focused,
-.radio-button:focused,
-.combo-box:focused,
-.hyperlink:focused {
-    -fx-border-color: #111111, #ffffff;
+/* Reserve exactly the same border geometry before and after focus. */
+.button,
+.toggle-button,
+.text-field,
+.text-area,
+.check-box,
+.radio-button,
+.combo-box,
+.list-view,
+.table-view,
+.hyperlink {
+    -fx-border-color: transparent, transparent;
     -fx-border-width: 2, 1;
     -fx-border-insets: 0, 2;
     -fx-border-radius: 4, 2;
+}
+
+/* A two-colour outline remains visible on both light and dark backgrounds. */
+.button:focused,
+.toggle-button:focused,
+.text-field:focused,
+.text-area:focused,
+.check-box:focused,
+.radio-button:focused,
+.combo-box:focused,
+.list-view:focused,
+.table-view:focused,
+.hyperlink:focused {
+    -fx-border-color: #111111, #ffffff;
 }

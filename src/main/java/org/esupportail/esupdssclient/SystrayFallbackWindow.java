@@ -13,6 +13,7 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -56,6 +57,7 @@ public class SystrayFallbackWindow {
 
 	public void show(final Stage stage, final EsupDSSClientAPI api, final OperationFactory operationFactory,
 			final UserPreferences prefs, final DssClientConnectionManager dssClientConnectionManager) {
+		AccessKitWindow.install();
 		final AppConfig config = api.getAppConfig();
 		stage.setTitle(config.getApplicationName());
 		stage.setMinWidth(560);

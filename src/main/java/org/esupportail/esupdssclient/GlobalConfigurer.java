@@ -14,13 +14,13 @@
 package org.esupportail.esupdssclient;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.http.HttpHost;
-import org.apache.http.auth.AuthScope;
-import org.apache.http.auth.UsernamePasswordCredentials;
-import org.apache.http.client.CredentialsProvider;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpRequestBase;
-import org.apache.http.impl.client.BasicCredentialsProvider;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.client5.http.auth.AuthScope;
+import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
+import org.apache.hc.client5.http.auth.CredentialsProvider;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.esupportail.esupdssclient.api.AppConfig;
 import org.esupportail.esupdssclient.api.EnvironmentInfo;
 import org.esupportail.esupdssclient.api.OS;
@@ -101,7 +101,7 @@ public class GlobalConfigurer {
 		return proxyPassword;
 	}
 	
-	public void setupProxy(HttpRequestBase request) {
+	public void setupProxy(HttpUriRequestBase request) {
 		if(isWindows && useSystemProxy) {
 			HttpHost proxy = null;
 			if(WindowsRegistry.isProxyEnable()) {
@@ -109,11 +109,11 @@ public class GlobalConfigurer {
 				if(proxyAddress != null) {
 					String hostName;
 					String hostAddress;
-					if(WebUtilities.isIpAddress(request.getURI().getAuthority())) {
-						hostAddress = request.getURI().getAuthority();
+					if(WebUtilities.isIpAddress(request.getAuthority().toString())) {
+						hostAddress = request.getAuthority().toString();
 						hostName = WebUtilities.resolveHostName(hostAddress);
 					} else {
-						hostName = request.getURI().getAuthority();
+						hostName = request.getAuthority().toString();
 						hostAddress = WebUtilities.resolveIp(hostName);
 					}
 					
@@ -136,7 +136,7 @@ public class GlobalConfigurer {
 						String[] array = proxyAddress.split(":");
 						String proxyHost = array[0];
 						String proxyPort = array[1];
-						proxy = new HttpHost(proxyHost, Integer.parseInt(proxyPort), proxyUseHttps ? "https" : "http");
+						proxy = new HttpHost(proxyUseHttps ? "https" : "http", proxyHost, Integer.parseInt(proxyPort));
 					}
 				}
 			}
@@ -144,7 +144,7 @@ public class GlobalConfigurer {
 			request.setConfig(config);
 		}
 		else if(!StringUtils.isEmpty(proxyServer)) {
-			HttpHost proxy = new HttpHost(proxyServer, proxyPort, proxyUseHttps ? "https" : "http");
+			HttpHost proxy = new HttpHost(proxyUseHttps ? "https" : "http", proxyServer, proxyPort);
 			RequestConfig config = RequestConfig.custom().setProxy(proxy).build();
 			request.setConfig(config);
 		}
@@ -155,11 +155,11 @@ public class GlobalConfigurer {
 	}
 	
 	public CredentialsProvider getProxyCredentialsProvider(HttpHost proxy) {
-		CredentialsProvider credsProvider = new BasicCredentialsProvider();
+		BasicCredentialsProvider credsProvider = new BasicCredentialsProvider();
 		if(proxy != null && proxyAuthentication) {
 			credsProvider.setCredentials(
 					new AuthScope(proxy.getHostName(), proxy.getPort()), 
-					new UsernamePasswordCredentials(proxyUsername, proxyPassword));
+					new UsernamePasswordCredentials(proxyUsername, proxyPassword != null ? proxyPassword.toCharArray() : null));
 		}
 		return credsProvider;
 	}
