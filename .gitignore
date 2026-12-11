@@ -6,3 +6,6 @@ src/installers
 !LICENSE
 !README.md
 !pom.xml
+
+!.run/
+!.run/*.run.xml

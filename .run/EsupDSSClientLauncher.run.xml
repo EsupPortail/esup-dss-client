@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration name="EsupDSSClientLauncher" type="Application" factoryName="Application" nameIsGenerated="true">
+      <option name="ALTERNATIVE_JRE_PATH" value="$PROJECT_DIR$/../../tools/zulu21.50.19-ca-fx-jdk21.0.11-linux_x64" />
+      <option name="ALTERNATIVE_JRE_PATH_ENABLED" value="true" />
+      <classpathModifications>
+        <entry path="$PROJECT_DIR$" />
+      </classpathModifications>
+      <option name="MAIN_CLASS_NAME" value="org.esupportail.esupdssclient.EsupDSSClientLauncher" />
+      <module name="esupdssclient" />
+      <option name="VM_PARAMETERS" value="--add-exports javafx.graphics/com.sun.javafx.application=ALL-UNNAMED --add-exports javafx.graphics/com.sun.javafx.tk=ALL-UNNAMED" />
+      <method v="2">
+        <option name="Make" enabled="true" />
+        <option name="Maven.BeforeRunTask" enabled="true" file="$PROJECT_DIR$/pom.xml" goal="generate-resources -Daccesskit.skip=false" />
+      </method>
+    </configuration>
+</component>

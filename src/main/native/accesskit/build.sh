@@ -13,6 +13,10 @@ if [[ "${ACCESSKIT_SKIP:-false}" == true ]]; then
 fi
 source_dir="$PWD/target/accesskit/accesskit-c-0.24.0"
 if [[ -n "${ACCESSKIT_SOURCE_DIR:-}" ]]; then source_dir="$ACCESSKIT_SOURCE_DIR"; fi
+# IntelliJ started from the desktop may not inherit rustup's PATH entry.
+if [[ -z "${ACCESSKIT_CARGO:-}" ]] && ! command -v cargo >/dev/null && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
 cargo_bin="${ACCESSKIT_CARGO:-cargo}"
 if ! command -v "$cargo_bin" >/dev/null; then
     echo 'AccessKit Linux build requires Rust/Cargo >= 1.87. Set ACCESSKIT_CARGO, or use -Daccesskit.skip=true for a build without Orca support.' >&2
