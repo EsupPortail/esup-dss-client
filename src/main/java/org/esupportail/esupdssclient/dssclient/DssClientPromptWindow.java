@@ -84,7 +84,7 @@ public class DssClientPromptWindow {
 		codeField.setAlignment(Pos.CENTER);
 		codeField.setPrefColumnCount(6);
 		codeField.setMaxWidth(220);
-		codeField.setStyle("-fx-font-size: 30px; -fx-font-weight: bold; -fx-text-fill: #111111; "
+		codeField.setStyle("-fx-font-size: 23.5pt; -fx-font-weight: bold; -fx-text-fill: #111111; "
 				+ "-fx-control-inner-background: #ffffff;");
 		codeField.setOnMouseClicked(event -> codeField.selectAll());
 		return codeField;
@@ -111,7 +111,7 @@ public class DssClientPromptWindow {
 		root.setPadding(new Insets(18));
 		root.setMinWidth(420);
 		Label headerLabel = new Label(header);
-		headerLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+		headerLabel.setStyle("-fx-font-size: 13pt; -fx-font-weight: bold;");
 		headerLabel.setWrapText(true);
 		root.getChildren().add(headerLabel);
 		return root;

@@ -70,6 +70,9 @@ class SignatureFlow extends AbstractCoreFlow<SignatureRequest, SignatureResponse
 						final DSSPrivateKeyEntry key = selectPrivateKeyOperationResult.getResult();
 
 						logger.info("Key " + key + " " + key.getCertificate().getCertificate().getSubjectX500Principal() + " from " + key.getCertificate().getCertificate().getIssuerX500Principal());
+						if (req.isCancellationRequested()) {
+							return new Execution<>(BasicOperationStatus.USER_CANCEL);
+						}
 						final OperationResult<SignatureValue> signOperationResult = getOperationFactory().getOperation(
 								SignOperation.class, token, req.getToBeSigned(), req.getDigestAlgorithm(), key).perform();
 						if(signOperationResult.getStatus().equals(BasicOperationStatus.SUCCESS)) {

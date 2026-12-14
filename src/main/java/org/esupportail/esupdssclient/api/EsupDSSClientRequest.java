@@ -19,6 +19,16 @@ package org.esupportail.esupdssclient.api;
  *
  */
 public class EsupDSSClientRequest {
+	private transient java.util.function.BooleanSupplier cancellationRequested;
+
+	public void setCancellationRequested(java.util.function.BooleanSupplier cancellationRequested) {
+		this.cancellationRequested = cancellationRequested;
+	}
+
+	public boolean isCancellationRequested() {
+		return cancellationRequested != null && cancellationRequested.getAsBoolean();
+	}
+
 
 	private String userLocale;
 

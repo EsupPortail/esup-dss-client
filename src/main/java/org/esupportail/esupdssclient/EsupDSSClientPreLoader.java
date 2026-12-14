@@ -79,9 +79,11 @@ public class EsupDSSClientPreLoader extends Preloader {
 	public void start(Stage primaryStage) throws Exception {
         AccessKitWindow.install();
 		if(getConfig().isShowSplashScreen()) {
-			InputStream inputStream = EsupDSSClientPreLoader.class.getResourceAsStream("/images/logo.png");
-			final ImageView splash = new ImageView(new Image(inputStream));
-			final StackPane background = new StackPane(splash);
+			String version = EsupDSSClientLauncher.getProperties().getProperty("display_version");
+			if (version == null || version.isBlank()) {
+				version = getConfig().getApplicationVersion();
+			}
+			final StackPane background = createSplashContent(version);
 			final Scene splashScene = new Scene(background, 700, 300);
 			primaryStage.setScene(splashScene);
 			primaryStage.initStyle(StageStyle.UNDECORATED);
@@ -92,6 +94,19 @@ public class EsupDSSClientPreLoader extends Preloader {
 			delay.play();
 		}
     }
+
+	StackPane createSplashContent(String version) throws java.io.IOException {
+		final ImageView splash;
+		try (InputStream inputStream = EsupDSSClientPreLoader.class.getResourceAsStream("/images/logo.png")) {
+			splash = new ImageView(new Image(inputStream));
+		}
+		final javafx.scene.control.Label versionLabel = new javafx.scene.control.Label(version);
+		versionLabel.setId("splash-version");
+		versionLabel.setStyle("-fx-text-fill: #6c757d; -fx-font-size: 11pt;");
+		StackPane.setAlignment(versionLabel, javafx.geometry.Pos.BOTTOM_RIGHT);
+		StackPane.setMargin(versionLabel, new javafx.geometry.Insets(0, 14, 12, 0));
+		return new StackPane(splash, versionLabel);
+	}
 
 	@Override
 	public boolean handleErrorNotification(ErrorNotification info) {

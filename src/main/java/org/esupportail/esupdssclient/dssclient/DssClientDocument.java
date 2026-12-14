@@ -59,6 +59,20 @@ public final class DssClientDocument {
 		return List.copyOf(result);
 	}
 
+	@Override
+	public boolean equals(Object other) {
+		if (!(other instanceof DssClientDocument)) {
+			return false;
+		}
+		DssClientDocument document = (DssClientDocument) other;
+		return name.equals(document.name) && sha256.equals(document.sha256);
+	}
+
+	@Override
+	public int hashCode() {
+		return java.util.Objects.hash(name, sha256);
+	}
+
 	private static String readString(JsonObject document, String key) {
 		JsonElement value = document.get(key);
 		if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {

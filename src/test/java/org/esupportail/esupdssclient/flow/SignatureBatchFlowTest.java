@@ -35,6 +35,24 @@ import static org.mockito.Mockito.when;
 public class SignatureBatchFlowTest {
 
 	@Test
+	public void cancellationAfterFirstSignatureStopsRemainingBatch() throws Exception {
+		CountingToken token = new CountingToken(testKey());
+		TestContext context = context(token);
+		SignatureBatchRequest request = request("un", "deux", "trois");
+		java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+		request.setCancellationRequested(cancelled::get);
+		List<String> progress = new ArrayList<>();
+		request.setProgressListener((completed, total) -> {
+			progress.add(completed + "/" + total);
+			cancelled.set(true);
+		});
+		Execution<SignatureBatchResponse> execution = context.flow.process(context.api, request);
+		assertFalse(execution.isSuccess());
+		assertEquals(List.of("1/3"), progress);
+		assertEquals(1, context.operationFactory.count(SignOperation.class));
+	}
+
+	@Test
 	public void signsInOrderWithOneConnectionAndOneKeySelection() throws Exception {
 		CountingToken token = new CountingToken(testKey());
 		TestContext context = context(token);

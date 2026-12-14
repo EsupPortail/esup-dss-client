@@ -62,8 +62,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class StandaloneUIDisplay implements UIDisplay {
 
 	private static final Logger logger = LoggerFactory.getLogger(StandaloneUIDisplay.class.getName());
-	private static final double DSS_CLIENT_SIGNING_WIDTH = 700;
-	private static final double DSS_CLIENT_SIGNING_HEIGHT = 500;
 
 	private Stage blockingStage;
 	private Stage nonBlockingStage;
@@ -82,15 +80,32 @@ public class StandaloneUIDisplay implements UIDisplay {
 		this.nonBlockingStage = createStage(false, null, nonBlockingContainer);
 	}
 
+	private final ThreadLocal<java.util.function.BooleanSupplier> dssClientCancellation = new ThreadLocal<>();
+
+	public void setDssClientCancellation(java.util.function.BooleanSupplier cancellation) {
+		if (cancellation == null) {
+			dssClientCancellation.remove();
+		} else {
+			dssClientCancellation.set(cancellation);
+		}
+	}
+
 	private void display(Parent panel, boolean blockingOperation) {
+		java.util.function.BooleanSupplier cancellation = dssClientCancellation.get();
 		logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
 		Platform.runLater(() -> {
+			if (cancellation != null && cancellation.getAsBoolean()) {
+				return;
+			}
 			boolean useBlockingWindow = blockingOperation || dssClientSigningSessionActive;
 			Stage stage = useBlockingWindow ? blockingStage : nonBlockingStage;
 			BorderPane container = useBlockingWindow ? blockingContainer : nonBlockingContainer;
 			logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
 			logger.info("Loading ui " + panel + " in Stage " + stage);
 			if (dssClientSigningSessionActive) {
+				if (panel instanceof javafx.scene.layout.Region) {
+					((javafx.scene.layout.Region) panel).setPrefHeight(javafx.scene.layout.Region.USE_COMPUTED_SIZE);
+				}
 				configureDssClientPrimaryAction(panel);
 			}
 			container.setCenter(panel);
@@ -100,7 +115,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 				stage.sizeToScene();
 			}
 			stage.show();
-			StageCentering.ensureVisible(stage);
+			if (!dssClientSigningSessionActive) {
+				StageCentering.ensureVisible(stage);
+			}
 			stage.toFront();
 			StageHelper.getInstance().setTitle("", null);
 		});
@@ -117,7 +134,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 		newStage.setOnShown(new EventHandler<WindowEvent>() {
 			@Override
 			public void handle(WindowEvent event) {
-				StageCentering.centerOnPointerScreen(newStage);
+				if (!(blockingStage && dssClientSigningSessionActive)) {
+					StageCentering.centerOnPointerScreen(newStage);
+				}
 			}
 		});
 		return newStage;
@@ -157,14 +176,50 @@ public class StandaloneUIDisplay implements UIDisplay {
 	 * Starts a WSS signing session. All subsequent DSS UI operations reuse the
 	 * blocking stage until {@link #finishDssClientSigningSession()} is called.
 	 */
+	private volatile long dssClientDeadlineNanos;
+	private javafx.animation.Timeline dssClientTimeline;
+	private CountDownLatch dssClientConfirmationLatch;
+
+	public void setDssClientDeadline(long deadlineNanos) {
+		dssClientDeadlineNanos = deadlineNanos;
+		Platform.runLater(() -> {
+			if (dssClientTimeline != null) {
+				dssClientTimeline.stop();
+			}
+			dssClientTimeline = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
+					javafx.util.Duration.millis(200), event -> {
+				if (dssClientSigningSessionActive && dssClientSigningStep != null) {
+					updateDssClientCountdown();
+					if (System.nanoTime() >= dssClientDeadlineNanos && blockingContainer.getCenter() != null) {
+						blockingContainer.getCenter().setDisable(true);
+					}
+				}
+			}));
+			dssClientTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
+			dssClientTimeline.play();
+		});
+	}
+
+	public void clearDssClientDeadline() {
+		dssClientDeadlineNanos = 0;
+		Platform.runLater(() -> {
+			if (dssClientTimeline != null) {
+				dssClientTimeline.stop();
+			}
+			if (dssClientSigningSessionActive && dssClientSigningStep != null) {
+				blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
+			}
+		});
+	}
+
 	public void startDssClientSigningSession() {
 		dssClientSigningSessionActive = true;
 		Platform.runLater(() -> {
-			blockingStage.setWidth(DSS_CLIENT_SIGNING_WIDTH);
-			blockingStage.setHeight(DSS_CLIENT_SIGNING_HEIGHT);
-			blockingStage.setResizable(false);
+			blockingStage.setResizable(true);
+			StageCentering.positionOnPrimaryScreenRightThird(blockingStage);
+			blockingContainer.getStyleClass().add("wss-window");
 		});
-		setDssClientSigningStep(DssClientSigningStep.CERTIFICATE);
+		setDssClientSigningStep(DssClientSigningStep.CONFIRMATION);
 	}
 
 	public void setDssClientSigningStep(DssClientSigningStep step) {
@@ -180,9 +235,18 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	public void finishDssClientSigningSession() {
+		clearDssClientDeadline();
 		dssClientSigningSessionActive = false;
 		dssClientSigningStep = null;
 		Platform.runLater(() -> {
+			if (dssClientConfirmationLatch != null) {
+				dssClientConfirmationLatch.countDown();
+				dssClientConfirmationLatch = null;
+			}
+			if (currentBlockingOperation != null) {
+				currentBlockingOperation.signalUserCancel();
+			}
+			blockingContainer.getStyleClass().remove("wss-window");
 			blockingContainer.setTop(null);
 			blockingContainer.setCenter(null);
 			blockingStage.hide();
@@ -190,23 +254,43 @@ public class StandaloneUIDisplay implements UIDisplay {
 		});
 	}
 
-	private HBox createDssClientStepper(DssClientSigningStep currentStep) {
+	private Label dssClientCountdown;
+
+	private void updateDssClientCountdown() {
+		if (dssClientCountdown == null) {
+			return;
+		}
+		dssClientCountdown.setVisible(dssClientDeadlineNanos != 0);
+		dssClientCountdown.setManaged(dssClientDeadlineNanos != 0);
+		long remaining = Math.max(0, dssClientDeadlineNanos - System.nanoTime());
+		long seconds = (remaining + 999_999_999L) / 1_000_000_000L;
+		dssClientCountdown.setText(I18n.text("signing.remaining", seconds));
+	}
+
+	private VBox createDssClientStepper(DssClientSigningStep currentStep) {
 		HBox stepper = new HBox(8);
 		stepper.setPadding(new Insets(12, 18, 8, 18));
 		stepper.setAlignment(Pos.CENTER_LEFT);
-		List<String> steps = List.of(I18n.text("signing.step.certificate"), I18n.text("signing.step.review"), I18n.text("signing.step.signature"));
+		List<String> steps = List.of(I18n.text("signing.step.review"), I18n.text("signing.step.certificate"), I18n.text("signing.step.signature"));
 		for (int index = 0; index < steps.size(); index++) {
-			Label label = new Label(steps.get(index));
+			Label number = new Label(Integer.toString(index + 1));
+			number.getStyleClass().add("wss-step-number");
+			Label label = new Label(steps.get(index).replaceFirst("^\\d+\\.\\s*", ""));
+			HBox item = new HBox(6, number, label);
+			item.setAlignment(Pos.CENTER_LEFT);
+			item.getStyleClass().add("wss-step");
 			if (index + 1 == currentStep.getOrder()) {
-				label.setStyle("-fx-font-weight: bold; -fx-text-fill: #0d6efd;");
-			} else if (index + 1 < currentStep.getOrder()) {
-				label.setStyle("-fx-text-fill: #198754;");
-			} else {
-				label.setStyle("-fx-text-fill: #6c757d;");
+				item.getStyleClass().add("wss-step-active");
 			}
-			stepper.getChildren().add(label);
+			stepper.getChildren().add(item);
 		}
-		return stepper;
+		dssClientCountdown = new Label();
+		dssClientCountdown.setId("wss-countdown");
+		dssClientCountdown.getStyleClass().add("wss-secondary");
+		updateDssClientCountdown();
+		VBox header = new VBox(4, stepper, dssClientCountdown);
+		header.setPadding(new Insets(0, 14, 8, 14));
+		return header;
 	}
 
 	private void configureDssClientPrimaryAction(Parent panel) {
@@ -230,24 +314,27 @@ public class StandaloneUIDisplay implements UIDisplay {
 
 	private void installDssClientProgressFeedback(Button primaryAction, HBox actions) {
 		AtomicBoolean processing = new AtomicBoolean(false);
+		ProgressIndicator progress = new ProgressIndicator();
+		progress.getStyleClass().add("dss-client-progress");
+		progress.setPrefSize(20, 20);
+		progress.setMinSize(20, 20);
+		progress.setMaxSize(20, 20);
+		progress.setVisible(false);
+		progress.setAccessibleText(I18n.text("signing.processing"));
+		int buttonIndex = actions.getChildren().indexOf(primaryAction);
+		if (buttonIndex >= 0) {
+			actions.getChildren().add(buttonIndex, progress);
+		}
 		primaryAction.addEventFilter(ActionEvent.ACTION, event -> {
-			if (!processing.compareAndSet(false, true)) {
+			if (dssClientDeadlineNanos != 0 && System.nanoTime() >= dssClientDeadlineNanos
+					|| !processing.compareAndSet(false, true)) {
 				event.consume();
 				return;
 			}
 			if (!primaryAction.disableProperty().isBound()) {
 				primaryAction.setDisable(true);
 			}
-			ProgressIndicator progress = new ProgressIndicator();
-			progress.getStyleClass().add("dss-client-progress");
-			progress.setPrefSize(20, 20);
-			progress.setMinSize(20, 20);
-			progress.setMaxSize(20, 20);
-			progress.setAccessibleText(I18n.text("signing.processing"));
-			int buttonIndex = actions.getChildren().indexOf(primaryAction);
-			if (buttonIndex >= 0) {
-				actions.getChildren().add(buttonIndex, progress);
-			}
+			progress.setVisible(true);
 		});
 	}
 
@@ -274,6 +361,10 @@ public class StandaloneUIDisplay implements UIDisplay {
 		try {
 			logger.info("Wait on Thread " + Thread.currentThread().getName());
 			currentBlockingOperation = operation;
+			java.util.function.BooleanSupplier cancellation = dssClientCancellation.get();
+			if (cancellation != null && cancellation.getAsBoolean()) {
+				operation.signalUserCancel();
+			}
 			operation.waitEnd();
 			currentBlockingOperation = null;
 		} catch (InterruptedException e) {
@@ -364,13 +455,18 @@ public class StandaloneUIDisplay implements UIDisplay {
 		AtomicBoolean accepted = new AtomicBoolean(false);
 		AtomicBoolean completed = new AtomicBoolean(false);
 		Platform.runLater(() -> {
+			if (!dssClientSigningSessionActive) {
+				latch.countDown();
+				return;
+			}
+			dssClientConfirmationLatch = latch;
 			BorderPane root = new BorderPane();
 			root.setMinWidth(420);
 			VBox content = new VBox(12);
 			content.setPadding(new Insets(18));
 
 			Label header = new Label(I18n.text("signing.confirm.title"));
-			header.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+			header.setStyle("-fx-font-size: 13pt; -fx-font-weight: bold;");
 			header.setWrapText(true);
 			int fileCount = documents.stream().mapToInt(List::size).sum();
 			Label count = new Label(I18n.text("signing.documents.count", documents.size(), fileCount));
@@ -380,12 +476,15 @@ public class StandaloneUIDisplay implements UIDisplay {
 			for (int index = 0; index < documents.size(); index++) {
 				VBox groupList = new VBox(8);
 				Label groupTitle = new Label(I18n.text("signing.documents.group", index + 1));
+				groupList.getStyleClass().add("wss-document-card");
 				groupList.getChildren().add(groupTitle);
 				for (DssClientDocument document : documents.get(index)) {
 					Label name = new Label(document.getName());
 					name.setWrapText(true);
+					name.getStyleClass().add("wss-document-name");
 					TextField fingerprint = new TextField(document.getSha256());
 					fingerprint.setEditable(false);
+					fingerprint.setStyle("-fx-font-family: monospace;");
 					fingerprint.setPrefColumnCount(64);
 					Label fingerprintLabel = new Label(I18n.text("signing.documents.sha256"));
 					fingerprintLabel.setLabelFor(fingerprint);
@@ -396,6 +495,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			}
 			ScrollPane documentScroll = new ScrollPane(documentList);
 			documentScroll.setFitToWidth(true);
+			documentScroll.setPrefViewportHeight(Math.min(360, 110 * fileCount + 40 * documents.size()));
 			VBox.setVgrow(documentScroll, javafx.scene.layout.Priority.ALWAYS);
 			Label explanation = new Label(I18n.text("signing.documents.explanation"));
 			explanation.setWrapText(true);
@@ -445,8 +545,8 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	public enum DssClientSigningStep {
-		CERTIFICATE(1, "button.next"),
-		CONFIRMATION(2, "button.next"),
+		CERTIFICATE(2, "button.next"),
+		CONFIRMATION(1, "button.next"),
 		SIGNATURE(3, "button.finish");
 
 		private final int order;

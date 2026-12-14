@@ -63,6 +63,9 @@ class SignatureBatchFlow extends AbstractCoreFlow<SignatureBatchRequest, Signatu
 			DSSPrivateKeyEntry key = keyResult.getResult();
 			List<SignatureValue> signatureValues = new ArrayList<>(req.getValuesToSign().size());
 			for (int index = 0; index < req.getValuesToSign().size(); index++) {
+				if (req.isCancellationRequested()) {
+					return new Execution<>(BasicOperationStatus.USER_CANCEL);
+				}
 				OperationResult<SignatureValue> signResult;
 				try {
 					signResult = getOperationFactory().getOperation(SignOperation.class, token,
@@ -77,6 +80,9 @@ class SignatureBatchFlow extends AbstractCoreFlow<SignatureBatchRequest, Signatu
 					Execution<SignatureBatchResponse> failure = new Execution<>(signResult.getStatus());
 					failure.setFailedIndex(index);
 					return failure;
+				}
+				if (req.isCancellationRequested()) {
+					return new Execution<>(BasicOperationStatus.USER_CANCEL);
 				}
 				signatureValues.add(signResult.getResult());
 				try {

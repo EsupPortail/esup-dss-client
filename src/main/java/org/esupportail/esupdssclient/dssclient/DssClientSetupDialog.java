@@ -142,13 +142,13 @@ public class DssClientSetupDialog {
         associationRows.getChildren().clear();
 		if (associations.isEmpty()) {
 			Label welcome = new Label(I18n.text("associations.welcome"));
-			welcome.setStyle("-fx-font-size: 18px; -fx-font-weight: bold; -fx-text-fill: #212529;");
+			welcome.setStyle("-fx-font-size: 14.5pt; -fx-font-weight: bold; -fx-text-fill: #212529;");
 			Label explanation = new Label(I18n.text("associations.empty"));
 			explanation.setWrapText(true);
 			explanation.setStyle("-fx-text-fill: #343a40;");
 			Label steps = new Label(I18n.text("associations.steps"));
 			steps.setWrapText(true);
-			steps.setStyle("-fx-text-fill: #343a40; -fx-font-size: 14px;");
+			steps.setStyle("-fx-text-fill: #343a40; -fx-font-size: 11.5pt;");
 			VBox onboarding = new VBox(14, welcome, explanation, steps);
 			onboarding.setPadding(new Insets(18));
 			onboarding.setStyle("-fx-border-color: #ced4da; -fx-border-radius: 7; -fx-background-radius: 7; "
@@ -165,14 +165,14 @@ public class DssClientSetupDialog {
 			url.setEditable(false);
             url.setId("association-url-" + association.getDeviceId());
 			url.setMaxWidth(Double.MAX_VALUE);
-			url.setStyle("-fx-font-weight: bold; -fx-font-size: 14px; -fx-text-fill: #212529; "
+			url.setStyle("-fx-font-weight: bold; -fx-font-size: 11.5pt; -fx-text-fill: #212529; "
 					+ "-fx-control-inner-background: #ffffff; -fx-background-color: #ffffff;");
 			url.setOnMouseClicked(event -> url.selectAll());
 			DssClientConnectionManager.ConnectionStatus connectionStatus = connectionManager.getStatus(association.getDeviceId());
 			url.setAccessibleText(I18n.text("association.url", association.getAssociatedUrl(), connectionStatus.getLabel()));
             url.setAccessibleHelp(statusHelp(connectionStatus));
             Label statusIndicator = new Label("●");
-			statusIndicator.setStyle("-fx-text-fill: " + statusColor(connectionStatus) + "; -fx-font-size: 16px;");
+			statusIndicator.setStyle("-fx-text-fill: " + statusColor(connectionStatus) + "; -fx-font-size: 13pt;");
 			Label status = new Label(connectionStatus.getLabel());
             status.setId("association-status-" + association.getDeviceId());
             AccessKitWindow.liveStatus(status);
@@ -181,7 +181,7 @@ public class DssClientSetupDialog {
 			statusLine.setAlignment(Pos.CENTER_LEFT);
 			Label statusHelp = new Label(statusHelp(connectionStatus));
 			statusHelp.setWrapText(true);
-			statusHelp.setStyle("-fx-text-fill: #6c757d; -fx-font-size: 11px;");
+			statusHelp.setStyle("-fx-text-fill: #6c757d; -fx-font-size: 9.25pt;");
 			VBox description = new VBox(5, url, statusLine, statusHelp);
 			if (connectionStatus == DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL) {
 				Label approvalCodeLabel = new Label(I18n.text("association.code"));
@@ -193,7 +193,7 @@ public class DssClientSetupDialog {
 				approvalCode.setAlignment(Pos.CENTER);
 				approvalCode.setPrefColumnCount(6);
 				approvalCode.setMaxWidth(220);
-				approvalCode.setStyle("-fx-font-size: 30px; -fx-font-weight: bold; -fx-text-fill: #111111; "
+				approvalCode.setStyle("-fx-font-size: 23.5pt; -fx-font-weight: bold; -fx-text-fill: #111111; "
 						+ "-fx-control-inner-background: #ffffff;");
 				approvalCode.setOnMouseClicked(event -> approvalCode.selectAll());
 				description.getChildren().addAll(approvalCodeLabel, approvalCode);
@@ -325,7 +325,7 @@ public class DssClientSetupDialog {
         pairingUrlField.setPromptText("https://signature.exemple.fr/dss-client/pair?code=...");
 		pairingUrlField.setMaxWidth(Double.MAX_VALUE);
 		pairingUrlField.setPrefHeight(58);
-		pairingUrlField.setStyle("-fx-font-size: 15px; -fx-text-fill: #111111; "
+		pairingUrlField.setStyle("-fx-font-size: 12.25pt; -fx-text-fill: #111111; "
 				+ "-fx-control-inner-background: #ffffff;");
 		VBox pairingContent = new VBox(22, instruction, pairingUrlField);
 		pairingContent.setPadding(new Insets(12, 4, 4, 4));

@@ -33,6 +33,26 @@ public class StageCenteringTest {
 	}
 
 	@Test
+	public void positionsWindowOnPrimaryScreenRightThird() throws Exception {
+		onFxThread(() -> {
+			Stage stage = newStage();
+			try {
+				StageCentering.positionOnPrimaryScreenRightThird(stage);
+				stage.setOnShown(event -> StageCentering.positionOnPrimaryScreenRightThird(stage));
+				stage.show();
+				Rectangle2D bounds = Screen.getPrimary().getVisualBounds();
+				assertEquals(bounds.getMaxX() - bounds.getWidth() / 3, stage.getX(), 0.01);
+				assertEquals(bounds.getMinY(), stage.getY(), 0.01);
+				assertEquals(bounds.getWidth() / 3, stage.getWidth(), 0.01);
+				assertEquals(bounds.getHeight(), stage.getHeight(), 0.01);
+				assertTrue(stage.isResizable());
+			} finally {
+				stage.close();
+			}
+		});
+	}
+
+	@Test
 	public void centersAnOffScreenWindowAfterShowing() throws Exception {
 		onFxThread(() -> {
 			Stage stage = newStage();

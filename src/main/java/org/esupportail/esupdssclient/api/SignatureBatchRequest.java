@@ -15,7 +15,6 @@ public class SignatureBatchRequest extends EsupDSSClientRequest {
 	private DigestAlgorithm digestAlgorithm;
 	private String keyId;
 	private transient BiConsumer<Integer, Integer> progressListener;
-
 	public TokenId getTokenId() {
 		return tokenId;
 	}
