@@ -154,6 +154,9 @@ public class OpenSCProductAdapter implements ProductAdapter {
 		private SignatureTokenConnection authenticatedConnection;
 		private KeyStore.PasswordProtection authenticatedPassword;
 		private final PasswordInputCallback callback;
+		private java.util.concurrent.ExecutorService pinStatusExecutorService;
+		private java.util.concurrent.Future<?> pinStatusFuture;
+		private long pinStatusGeneration;
 		private final Function<KeyStore.PasswordProtection, SignatureTokenConnection> tokenFactory;
 
 		public OpenSCTokenProxy(PasswordInputCallback callback) {
@@ -177,6 +180,7 @@ public class OpenSCProductAdapter implements ProductAdapter {
 				return;
 			}
 			char[] password = callback.getPassword();
+			cancelPinStatusRead();
 			KeyStore.PasswordProtection passwordProtection = null;
 			try {
 				passwordProtection = new KeyStore.PasswordProtection(password);
@@ -194,6 +198,10 @@ public class OpenSCProductAdapter implements ProductAdapter {
 
 		@Override
 		public void close() {
+			cancelPinStatusRead();
+			if (pinStatusExecutorService != null) {
+				pinStatusExecutorService.shutdownNow();
+			}
 			SignatureTokenConnection keys = keyConnection;
 			SignatureTokenConnection authenticated = authenticatedConnection;
 			KeyStore.PasswordProtection password = authenticatedPassword;
@@ -212,6 +220,41 @@ public class OpenSCProductAdapter implements ProductAdapter {
 				} finally {
 					destroyPassword(password);
 				}
+			}
+		}
+
+		private synchronized void publishPinStatus(DSSPrivateKeyEntry key) {
+			if (!(callback instanceof EsupDSSClientPasswordInputCallback)
+					|| !(keyConnection instanceof OpenSCSignatureToken)) {
+				return;
+			}
+			cancelPinStatusRead();
+			if (pinStatusExecutorService == null || pinStatusExecutorService.isShutdown()) {
+				pinStatusExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+					Thread thread = new Thread(task, "signing-pin-status");
+					thread.setDaemon(true);
+					return thread;
+				});
+			}
+			long generation = pinStatusGeneration;
+			OpenSCSignatureToken token = (OpenSCSignatureToken) keyConnection;
+			pinStatusFuture = pinStatusExecutorService.submit(() -> {
+				PinStatus status = token.readPinStatus(key);
+				synchronized (this) {
+					if (generation == pinStatusGeneration && !Thread.currentThread().isInterrupted()) {
+						((EsupDSSClientPasswordInputCallback) callback).setPinStatus(status);
+					}
+				}
+			});
+		}
+
+		private synchronized void cancelPinStatusRead() {
+			pinStatusGeneration++;
+			if (pinStatusFuture != null) {
+				pinStatusFuture.cancel(true);
+			}
+			if (keyConnection instanceof OpenSCSignatureToken) {
+				((OpenSCSignatureToken) keyConnection).cancelPinStatusRead();
 			}
 		}
 
@@ -234,26 +277,58 @@ public class OpenSCProductAdapter implements ProductAdapter {
 		@Override
 		public SignatureValue sign(ToBeSigned toBeSigned, DigestAlgorithm digestAlgorithm, DSSPrivateKeyEntry keyEntry)
 				throws DSSException {
-			initSignatureTokenConnectionPassword();
-			return authenticatedConnection.sign(toBeSigned, digestAlgorithm, keyEntry);
+			if (authenticatedConnection == null) {
+				publishPinStatus(keyEntry);
+			}
+			try {
+				initSignatureTokenConnectionPassword();
+				return authenticatedConnection.sign(toBeSigned, digestAlgorithm, keyEntry);
+			} catch (RuntimeException e) {
+				publishPinStatus(keyEntry);
+				throw e;
+			}
 		}
 
 		@Override
 		public SignatureValue sign(ToBeSigned toBeSigned, SignatureAlgorithm signatureAlgorithm, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			initSignatureTokenConnectionPassword();
-			return authenticatedConnection.sign(toBeSigned, signatureAlgorithm, dssPrivateKeyEntry);
+			if (authenticatedConnection == null) {
+				publishPinStatus(dssPrivateKeyEntry);
+			}
+			try {
+				initSignatureTokenConnectionPassword();
+				return authenticatedConnection.sign(toBeSigned, signatureAlgorithm, dssPrivateKeyEntry);
+			} catch (RuntimeException e) {
+				publishPinStatus(dssPrivateKeyEntry);
+				throw e;
+			}
 		}
 
 		@Override
 		public SignatureValue signDigest(Digest digest, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			initSignatureTokenConnectionPassword();
-			return authenticatedConnection.signDigest(digest, dssPrivateKeyEntry);
+			if (authenticatedConnection == null) {
+				publishPinStatus(dssPrivateKeyEntry);
+			}
+			try {
+				initSignatureTokenConnectionPassword();
+				return authenticatedConnection.signDigest(digest, dssPrivateKeyEntry);
+			} catch (RuntimeException e) {
+				publishPinStatus(dssPrivateKeyEntry);
+				throw e;
+			}
 		}
 
 		@Override
 		public SignatureValue signDigest(Digest digest, SignatureAlgorithm signatureAlgorithm, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			initSignatureTokenConnectionPassword();
-			return authenticatedConnection.signDigest(digest, signatureAlgorithm, dssPrivateKeyEntry);
+			if (authenticatedConnection == null) {
+				publishPinStatus(dssPrivateKeyEntry);
+			}
+			try {
+				initSignatureTokenConnectionPassword();
+				return authenticatedConnection.signDigest(digest, signatureAlgorithm, dssPrivateKeyEntry);
+			} catch (RuntimeException e) {
+				publishPinStatus(dssPrivateKeyEntry);
+				throw e;
+			}
 		}
 	}
 }

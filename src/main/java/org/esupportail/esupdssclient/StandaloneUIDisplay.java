@@ -13,6 +13,7 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.api.PinStatus;
 import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import eu.europa.esig.dss.token.PasswordInputCallback;
 import javafx.application.Platform;
@@ -107,6 +108,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 					((javafx.scene.layout.Region) panel).setPrefHeight(javafx.scene.layout.Region.USE_COMPUTED_SIZE);
 				}
 				configureDssClientPrimaryAction(panel);
+				if (panel instanceof BorderPane borderPane && "product-selection".equals(panel.getId())) {
+					borderPane.setTop(null);
+				}
 			}
 			container.setCenter(panel);
 			stage.setTitle(StageHelper.getInstance().getTitle());
@@ -215,8 +219,12 @@ public class StandaloneUIDisplay implements UIDisplay {
 	public void startDssClientSigningSession() {
 		dssClientSigningSessionActive = true;
 		Platform.runLater(() -> {
+			dssClientCompleted = 0;
+			dssClientTotal = 0;
+			pinStatus = null;
+			dssClientWaiting = false;
 			blockingStage.setResizable(true);
-			StageCentering.positionOnPrimaryScreenRightThird(blockingStage);
+			StageCentering.positionOnRightmostScreenRightThird(blockingStage);
 			blockingContainer.getStyleClass().add("wss-window");
 		});
 		setDssClientSigningStep(DssClientSigningStep.CONFIRMATION);
@@ -255,6 +263,24 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	private Label dssClientCountdown;
+	private int dssClientCompleted;
+	private int dssClientTotal;
+	private PinStatus pinStatus;
+	private boolean dssClientWaiting;
+
+	public void updateDssClientSignatureProgress(int completed, int total) {
+		Platform.runLater(() -> {
+			dssClientCompleted = completed;
+			dssClientTotal = total;
+			refreshDssClientHeader();
+		});
+	}
+
+	private void refreshDssClientHeader() {
+		if (dssClientSigningSessionActive && dssClientSigningStep != null) {
+			blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
+		}
+	}
 
 	private void updateDssClientCountdown() {
 		if (dssClientCountdown == null) {
@@ -288,7 +314,40 @@ public class StandaloneUIDisplay implements UIDisplay {
 		dssClientCountdown.setId("wss-countdown");
 		dssClientCountdown.getStyleClass().add("wss-secondary");
 		updateDssClientCountdown();
-		VBox header = new VBox(4, stepper, dssClientCountdown);
+		Label completed = new Label(I18n.text("signing.completed", dssClientCompleted, dssClientTotal));
+		completed.setId("signing-completed");
+		String instructionKey = "signing.instruction.review";
+		if (currentStep == DssClientSigningStep.CERTIFICATE) {
+			instructionKey = "signing.instruction.certificate";
+		} else if (currentStep == DssClientSigningStep.SIGNATURE) {
+			instructionKey = "signing.instruction.secret";
+			if (dssClientWaiting) {
+				instructionKey = "signing.instruction.wait";
+			}
+		}
+		Label instruction = new Label(I18n.text(instructionKey));
+		instruction.setId("signing-instruction");
+		instruction.setWrapText(true);
+		instruction.setMaxWidth(Double.MAX_VALUE);
+		instruction.setStyle("-fx-font-weight: bold;");
+		Label pin = new Label();
+		pin.setId("signing-pin-status");
+		pin.setWrapText(true);
+		if (currentStep == DssClientSigningStep.SIGNATURE) {
+			if (pinStatus == null) {
+				pin.setText(I18n.text("signing.pin.pending"));
+			} else {
+				pin.setText(I18n.text("signing.pin.unavailable"));
+			}
+		}
+		if (pinStatus != null && pinStatus.getRemaining() != null) {
+			pin.setText(I18n.text("signing.pin.remaining", pinStatus.getRemaining()));
+		} else if (pinStatus != null && pinStatus.getState() != PinStatus.State.UNKNOWN) {
+			pin.setText(I18n.text("signing.pin." + pinStatus.getState().name().toLowerCase(java.util.Locale.ROOT)));
+		}
+		pin.setVisible(!pin.getText().isEmpty());
+		pin.setManaged(pin.isVisible());
+		VBox header = new VBox(8, stepper, dssClientCountdown, completed, instruction, pin);
 		header.setPadding(new Insets(0, 14, 8, 14));
 		return header;
 	}
@@ -381,12 +440,28 @@ public class StandaloneUIDisplay implements UIDisplay {
 		}
 		
 		@Override
+		public void setPinStatus(PinStatus status) {
+			Platform.runLater(() -> {
+				pinStatus = status;
+				refreshDssClientHeader();
+			});
+		}
+
+		@Override
 		public char[] getPassword() {
 			logger.info("Request password");
+			Platform.runLater(() -> {
+				dssClientWaiting = false;
+				refreshDssClientHeader();
+			});
 			@SuppressWarnings("unchecked")
 			final OperationResult<Object> passwordResult = StandaloneUIDisplay.this.operationFactory.getOperation(
 					UIOperation.class, "/fxml/password-input.fxml", passwordPrompt, EsupDSSClientLauncher.getConfig().getApplicationName()).perform();
 			if(passwordResult.getStatus().equals(BasicOperationStatus.SUCCESS)) {
+				Platform.runLater(() -> {
+					dssClientWaiting = true;
+					refreshDssClientHeader();
+				});
 				return (char[]) passwordResult.getResult();
 			} else if(passwordResult.getStatus().equals(BasicOperationStatus.USER_CANCEL)) {
 				throw new CancelledOperationException();
@@ -465,9 +540,8 @@ public class StandaloneUIDisplay implements UIDisplay {
 			VBox content = new VBox(12);
 			content.setPadding(new Insets(18));
 
-			Label header = new Label(I18n.text("signing.confirm.title"));
-			header.setStyle("-fx-font-size: 13pt; -fx-font-weight: bold;");
-			header.setWrapText(true);
+			dssClientTotal = documents.size();
+			refreshDssClientHeader();
 			int fileCount = documents.stream().mapToInt(List::size).sum();
 			Label count = new Label(I18n.text("signing.documents.count", documents.size(), fileCount));
 			count.setId("signing-document-count");
@@ -497,8 +571,6 @@ public class StandaloneUIDisplay implements UIDisplay {
 			documentScroll.setFitToWidth(true);
 			documentScroll.setPrefViewportHeight(Math.min(360, 110 * fileCount + 40 * documents.size()));
 			VBox.setVgrow(documentScroll, javafx.scene.layout.Priority.ALWAYS);
-			Label explanation = new Label(I18n.text("signing.documents.explanation"));
-			explanation.setWrapText(true);
 			Label provenance = new Label(I18n.text("signing.origin", origin == null ? "esup-signature" : origin));
 			provenance.setWrapText(true);
 
@@ -517,7 +589,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			actions.getStyleClass().add("btn-container");
 			actions.setAlignment(Pos.CENTER_RIGHT);
 			installDssClientProgressFeedback(confirm, actions);
-			content.getChildren().addAll(header, provenance, count, documentScroll, explanation);
+			content.getChildren().addAll(provenance, count, documentScroll);
 			root.setCenter(content);
 			root.setBottom(actions);
 

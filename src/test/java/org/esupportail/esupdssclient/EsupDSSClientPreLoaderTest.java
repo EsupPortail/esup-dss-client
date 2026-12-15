@@ -5,6 +5,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -35,6 +36,7 @@ public class EsupDSSClientPreLoaderTest {
 			assertTrue(version.getBoundsInParent().getMinX() > 350);
 			assertTrue(version.getBoundsInParent().getMinY() > 250);
 			assertTrue(scene.getStylesheets().isEmpty());
+			assertEquals(Color.WHITE, root.getBackground().getFills().get(0).getFill());
 			Path capture = Path.of("target", "wss-captures", "splash.png");
 			Files.createDirectories(capture.getParent());
 			javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(scene.snapshot(null), null),

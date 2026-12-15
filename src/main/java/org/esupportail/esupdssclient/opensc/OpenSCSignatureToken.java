@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import java.io.*;
 import java.nio.file.Files;
 import java.security.KeyStore;
+import org.esupportail.esupdssclient.api.PinStatus;
 import java.security.cert.CertificateEncodingException;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +44,15 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     private String module = "";
     private String slot = "";
     private String resolvedId;
+    private volatile Process pinStatusProcess;
+    private volatile Thread pinStatusThread;
+
+    public void cancelPinStatusRead() {
+        Process process = pinStatusProcess;
+        if (process != null) {
+            process.destroyForcibly();
+        }
+    }
 
     public OpenSCSignatureToken(KeyStore.PasswordProtection passwordProtection) {
         this.passwordProtection = passwordProtection;
@@ -171,6 +181,50 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
         } catch (CertificateEncodingException e) {
             logger.error("OpenSC>>>Error encoding certificate", e);
             throw new DSSException(e);
+        }
+    }
+
+    public PinStatus readPinStatus(DSSPrivateKeyEntry key) {
+        PinStatus status = new PinStatus(
+                null, PinStatus.State.UNKNOWN);
+        if (slot.isBlank() || resolvedId == null) {
+            return status;
+        }
+        try {
+            pinStatusThread = Thread.currentThread();
+            String slotId = slot.trim().substring("--slot ".length());
+            String slots = new String(launchProcess("pkcs11-tool --list-slots" + module, false));
+            String block = OpenSCPinStatus.slotBlock(slots, slotId);
+            status = OpenSCPinStatus.flags(block);
+            int end = block.indexOf('\n');
+            if (end < 0) {
+                return status;
+            }
+            String reader = OpenSCPinStatus.readerName(slots, slotId);
+            if (reader.isBlank()) {
+                return status;
+            }
+            String selection = " --reader " + OpenSCCommand.quote(reader);
+            String metadata = new String(launchProcess(
+                    "pkcs15-tool --list-keys --list-pins" + selection, false));
+            // Middleware object IDs can differ from the on-card PKCS#15 IDs.
+            for (String id : OpenSCPinStatus.keyIds(metadata)) {
+                Integer remaining = OpenSCPinStatus.remaining(metadata, metadata, id);
+                if (remaining == null) {
+                    continue;
+                }
+                byte[] certificate = launchProcess("pkcs15-tool --read-certificate "
+                        + OpenSCCommand.quote(id) + selection, false);
+                if (DSSUtils.loadCertificate(certificate).equals(key.getCertificate())) {
+                    return new PinStatus(remaining, status.getState());
+                }
+            }
+            return status;
+        } catch (Exception e) {
+            logger.debug("PIN retry count unavailable for selected signing key", e);
+            return status;
+        } finally {
+            pinStatusThread = null;
         }
     }
 
@@ -405,6 +459,9 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
     public byte[] launchProcess(String command, boolean logError) throws DSSException {
         Process process = null;
         try {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("OpenSC query cancelled");
+            }
             String openscPath = EsupDSSClientLauncher.getProperties().getProperty(
                     SystemUtils.IS_OS_WINDOWS ? "opensc_path_windows" : "opensc_path_linux");
             List<String> arguments = OpenSCCommand.arguments(command, openscPath, SystemUtils.IS_OS_WINDOWS);
@@ -417,6 +474,15 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
 
             processBuilder.redirectErrorStream(false);
             process = processBuilder.start();
+            if (Thread.currentThread() == pinStatusThread) {
+                pinStatusProcess = process;
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException("PIN status query cancelled");
+                }
+                if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IOException("PIN status query timed out");
+                }
+            }
 
             ByteArrayOutputStream stdout = new ByteArrayOutputStream();
             IOUtils.copy(process.getInputStream(), stdout);
@@ -447,11 +513,17 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
                 }
                 throw new DSSException("OpenSC command failed: " + err);
             }
-        } catch (InterruptedException | IOException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DSSException(e);
+        } catch (IOException e) {
             throw new DSSException(e);
         } finally {
             if (process != null) {
-                process.destroy();
+                process.destroyForcibly();
+                if (pinStatusProcess == process) {
+                    pinStatusProcess = null;
+                }
             }
         }
     }

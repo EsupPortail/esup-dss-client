@@ -33,14 +33,16 @@ public class StageCenteringTest {
 	}
 
 	@Test
-	public void positionsWindowOnPrimaryScreenRightThird() throws Exception {
+	public void positionsWindowOnRightmostScreenRightThird() throws Exception {
 		onFxThread(() -> {
 			Stage stage = newStage();
 			try {
-				StageCentering.positionOnPrimaryScreenRightThird(stage);
-				stage.setOnShown(event -> StageCentering.positionOnPrimaryScreenRightThird(stage));
+				Rectangle2D bounds = Screen.getScreens().stream()
+						.max(java.util.Comparator.comparingDouble(screen -> screen.getBounds().getMaxX()))
+						.get().getVisualBounds();
+				StageCentering.positionOnRightmostScreenRightThird(stage);
+				stage.setOnShown(event -> StageCentering.positionOnRightmostScreenRightThird(stage));
 				stage.show();
-				Rectangle2D bounds = Screen.getPrimary().getVisualBounds();
 				assertEquals(bounds.getMaxX() - bounds.getWidth() / 3, stage.getX(), 0.01);
 				assertEquals(bounds.getMinY(), stage.getY(), 0.01);
 				assertEquals(bounds.getWidth() / 3, stage.getWidth(), 0.01);

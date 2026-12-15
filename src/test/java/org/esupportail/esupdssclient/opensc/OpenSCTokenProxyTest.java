@@ -24,6 +24,81 @@ import static org.mockito.Mockito.mock;
 public class OpenSCTokenProxyTest {
 
 	@Test
+	public void refreshesDeviceStateBeforePinAndAfterFailedSignature() throws Exception {
+		org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback callback =
+				mock(org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback.class);
+		java.util.concurrent.CountDownLatch statusPublished = new java.util.concurrent.CountDownLatch(1);
+		org.mockito.Mockito.doAnswer(invocation -> { statusPublished.countDown(); return null; })
+				.when(callback).setPinStatus(org.mockito.ArgumentMatchers.any());
+		org.mockito.Mockito.when(callback.getPassword()).thenAnswer(invocation -> {
+			org.junit.Assert.assertTrue(statusPublished.await(2, java.util.concurrent.TimeUnit.SECONDS));
+			return "1234".toCharArray();
+		});
+		OpenSCSignatureToken keyConnection = mock(OpenSCSignatureToken.class);
+		SignatureTokenConnection authenticated = mock(SignatureTokenConnection.class);
+		DSSPrivateKeyEntry key = mock(DSSPrivateKeyEntry.class);
+		org.esupportail.esupdssclient.api.PinStatus before = new org.esupportail.esupdssclient.api.PinStatus(3,
+				org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN);
+		org.esupportail.esupdssclient.api.PinStatus after = new org.esupportail.esupdssclient.api.PinStatus(2,
+				org.esupportail.esupdssclient.api.PinStatus.State.COUNT_LOW);
+		org.mockito.Mockito.when(keyConnection.readPinStatus(key)).thenReturn(before, after);
+		ToBeSigned value = new ToBeSigned(new byte[] { 1 });
+		org.mockito.Mockito.when(authenticated.sign(value, DigestAlgorithm.SHA256, key))
+				.thenThrow(new DSSException("CKR_PIN_INCORRECT"));
+		OpenSCProductAdapter.OpenSCTokenProxy proxy = new OpenSCProductAdapter.OpenSCTokenProxy(callback, password -> {
+			if (password == null) {
+				return keyConnection;
+			}
+			return authenticated;
+		});
+		proxy.getKeys();
+		assertThrows(DSSException.class, () -> proxy.sign(value, DigestAlgorithm.SHA256, key));
+		org.mockito.Mockito.verify(callback, org.mockito.Mockito.timeout(2000)).setPinStatus(after);
+		org.mockito.InOrder order = org.mockito.Mockito.inOrder(callback);
+		order.verify(callback).setPinStatus(before);
+		org.mockito.Mockito.verify(callback).getPassword();
+		order.verify(callback).setPinStatus(after);
+		proxy.close();
+	}
+
+	@Test
+	public void slowStatusReadDoesNotBlockPinOrSignature() throws Exception {
+		org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback callback =
+				mock(org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback.class);
+		java.util.concurrent.CountDownLatch reading = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+		OpenSCSignatureToken token = mock(OpenSCSignatureToken.class);
+		org.mockito.Mockito.when(token.readPinStatus(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+			reading.countDown();
+			while (release.getCount() > 0) {
+				try { release.await(); } catch (InterruptedException ignored) { }
+			}
+			return new org.esupportail.esupdssclient.api.PinStatus(3,
+					org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN);
+		});
+		org.mockito.Mockito.when(callback.getPassword()).thenAnswer(invocation -> {
+			org.junit.Assert.assertTrue(reading.await(2, java.util.concurrent.TimeUnit.SECONDS));
+			return "1234".toCharArray();
+		});
+		SignatureTokenConnection authenticated = mock(SignatureTokenConnection.class);
+		OpenSCProductAdapter.OpenSCTokenProxy proxy = new OpenSCProductAdapter.OpenSCTokenProxy(callback, password -> {
+			if (password == null) { return token; }
+			return authenticated;
+		});
+		try {
+			proxy.getKeys();
+			java.util.concurrent.CompletableFuture<Void> signing = java.util.concurrent.CompletableFuture.runAsync(() ->
+					proxy.sign(new ToBeSigned(new byte[] { 1 }), DigestAlgorithm.SHA256, mock(DSSPrivateKeyEntry.class)));
+			signing.get(2, java.util.concurrent.TimeUnit.SECONDS);
+			org.junit.Assert.assertEquals(1, release.getCount());
+			org.mockito.Mockito.verify(callback, org.mockito.Mockito.never()).setPinStatus(org.mockito.ArgumentMatchers.any());
+		} finally {
+			proxy.close();
+			release.countDown();
+		}
+	}
+
+	@Test
 	public void requestsPinOnceAndReusesAuthenticatedConnectionUntilClose() {
 		AtomicInteger pinRequests = new AtomicInteger();
 		PasswordInputCallback callback = () -> {

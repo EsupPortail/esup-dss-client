@@ -105,7 +105,9 @@ public class EsupDSSClientPreLoader extends Preloader {
 		versionLabel.setStyle("-fx-text-fill: #6c757d; -fx-font-size: 11pt;");
 		StackPane.setAlignment(versionLabel, javafx.geometry.Pos.BOTTOM_RIGHT);
 		StackPane.setMargin(versionLabel, new javafx.geometry.Insets(0, 14, 12, 0));
-		return new StackPane(splash, versionLabel);
+		final StackPane background = new StackPane(splash, versionLabel);
+		background.setStyle("-fx-background-color: white;");
+		return background;
 	}
 
 	@Override

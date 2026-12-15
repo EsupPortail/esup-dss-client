@@ -26,6 +26,8 @@ public interface EsupDSSClientPasswordInputCallback extends PasswordInputCallbac
 	 * Sets the password prompt of this {@link PasswordInputCallback}.
 	 * @param passwordPrompt The new password prompt.
 	 */
+	default void setPinStatus(PinStatus pinStatus) { }
+
 	void setPasswordPrompt(String passwordPrompt);
 	
 }

@@ -543,6 +543,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				request.setCancellationRequested(() -> activeSession != session || System.nanoTime() >= session.deadlineNanos);
 				request.setProgressListener((completed, total) -> {
 					if (activeSession == session) {
+						uiDisplay.updateDssClientSignatureProgress(completed, total);
 						send(Map.of(
 						"type", "sign_progress",
 						"sessionId", sessionId,
@@ -599,6 +600,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				if (!requestActive(session)) {
 					return;
 				}
+				uiDisplay.updateDssClientSignatureProgress(1, 1);
 				String signatureValue = Base64.getEncoder().encodeToString(execution.getResponse().getSignatureValue());
 				logger.info("Signature request completed correlationId={}, signatureLength={}",
 						correlationId, execution.getResponse().getSignatureValue().length);

@@ -70,6 +70,11 @@ public class DssClientDocumentConfirmationTest {
 				stage.get().getScene().getRoot().layout();
 				Label count = (Label) stage.get().getScene().lookup("#signing-document-count");
 				assertEquals(I18n.text("signing.documents.count", 2, 3), count.getText());
+				assertEquals(I18n.text("signing.completed", 0, 2),
+						((Label) stage.get().getScene().lookup("#signing-completed")).getText());
+				Label instruction = (Label) stage.get().getScene().lookup("#signing-instruction");
+				assertEquals(I18n.text("signing.instruction.review"), instruction.getText());
+				assertTrue(instruction.isWrapText());
 				VBox list = (VBox) stage.get().getScene().lookup("#signing-documents");
 				assertEquals(2, list.getChildren().size());
 				for (int index = 0; index < 2; index++) {
@@ -96,6 +101,39 @@ public class DssClientDocumentConfirmationTest {
 				assertEquals("other.pdf", ((Label) thirdFile.getChildren().get(0)).getText());
 				assertEquals("c".repeat(64), ((TextField) thirdFile.getChildren().get(2)).getText());
 				snapshot(stage.get(), "review");
+			});
+			display.get().setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
+			onFx(() -> assertEquals(I18n.text("signing.completed", 0, 2),
+					((Label) stage.get().getScene().lookup("#signing-completed")).getText()));
+			display.get().updateDssClientSignatureProgress(1, 2);
+			display.get().setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.SIGNATURE);
+			onFx(() -> {
+				Label pending = (Label) stage.get().getScene().lookup("#signing-pin-status");
+				assertEquals(I18n.text("signing.pin.pending"), pending.getText());
+				assertTrue(pending.isVisible());
+				assertTrue(pending.isManaged());
+			});
+			org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback callback =
+					(org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback) display.get().getPasswordInputCallback();
+			callback.setPinStatus(new org.esupportail.esupdssclient.api.PinStatus(3,
+					org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN));
+			onFx(() -> {
+				assertEquals(I18n.text("signing.completed", 1, 2),
+						((Label) stage.get().getScene().lookup("#signing-completed")).getText());
+				assertEquals(I18n.text("signing.pin.remaining", 3),
+						((Label) stage.get().getScene().lookup("#signing-pin-status")).getText());
+			});
+			callback.setPinStatus(new org.esupportail.esupdssclient.api.PinStatus(null,
+					org.esupportail.esupdssclient.api.PinStatus.State.FINAL_TRY));
+			onFx(() -> assertEquals(I18n.text("signing.pin.final_try"),
+					((Label) stage.get().getScene().lookup("#signing-pin-status")).getText()));
+			callback.setPinStatus(new org.esupportail.esupdssclient.api.PinStatus(null,
+					org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN));
+			onFx(() -> {
+				Label pinStatus = (Label) stage.get().getScene().lookup("#signing-pin-status");
+				assertEquals(I18n.text("signing.pin.unavailable"), pinStatus.getText());
+				assertTrue(pinStatus.isVisible());
+				assertTrue(pinStatus.isManaged());
 			});
 			Thread.sleep(450);
 			onFx(() -> {
@@ -163,6 +201,9 @@ public class DssClientDocumentConfirmationTest {
 				try {
 					stage.getScene().getRoot().applyCss();
 					stage.getScene().getRoot().layout();
+					assertNull(((javafx.scene.layout.BorderPane) certificate).getTop());
+					Label completed = (Label) stage.getScene().lookup("#signing-completed");
+					assertFalse(completed.getFont().getStyle().contains("Bold"));
 					Button next = (Button) stage.getScene().lookup("#select");
 					double buttonWidth = next.getWidth();
 					double buttonHeight = next.getHeight();
