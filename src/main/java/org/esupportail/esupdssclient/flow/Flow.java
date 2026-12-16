@@ -16,6 +16,7 @@ package org.esupportail.esupdssclient.flow;
 import org.esupportail.esupdssclient.api.EsupDSSClientAPI;
 import org.esupportail.esupdssclient.api.Execution;
 import org.esupportail.esupdssclient.api.Feedback;
+import org.esupportail.esupdssclient.api.PinRetryException;
 import org.esupportail.esupdssclient.api.flow.Operation;
 import org.esupportail.esupdssclient.api.flow.OperationFactory;
 import org.esupportail.esupdssclient.view.core.UIDisplay;
@@ -68,6 +69,15 @@ public abstract class Flow<I, O> {
 	@SuppressWarnings("unchecked")
 	protected Exception handleException(final Exception e) {
 		if (api.getAppConfig().isEnablePopUps()) {
+			for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+				if (cause instanceof PinRetryException) {
+					PinRetryException failure =
+							(PinRetryException) cause;
+					getOperationFactory().getOperation(UIOperation.class, "/fxml/message.fxml",
+							failure.getMessageKey(), api.getAppConfig().getApplicationName()).perform();
+					return e;
+				}
+			}
 			if (api.getAppConfig().isEnableIncidentReport()) {
 				final Feedback feedback = new Feedback(e);
 				getOperationFactory().getOperation(UIOperation.class, "/fxml/provide-feedback.fxml",

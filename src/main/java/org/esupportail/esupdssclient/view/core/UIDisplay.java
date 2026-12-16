@@ -28,6 +28,14 @@ public interface UIDisplay {
 
 	PasswordInputCallback getPasswordInputCallback();
 
+	/** Callback scoped to the current request thread, propagated by InternalAPI. */
+	default Runnable getDssClientPasswordRequested() {
+		return null;
+	}
+
+	default void setDssClientPasswordRequested(Runnable passwordRequested) {
+	}
+
 	MessageDisplayCallback getMessageDisplayCallback();
 	
 	File displayFileChooser(ExtensionFilter...extensionFilters);

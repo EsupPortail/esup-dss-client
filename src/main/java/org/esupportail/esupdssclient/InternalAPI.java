@@ -132,13 +132,14 @@ public class InternalAPI implements EsupDSSClientAPI {
 		try {
 			if(!EXECUTOR_THREAD_GROUP.equals(Thread.currentThread().getThreadGroup())) {
 				final Future<Execution<O>> task;
+				final Runnable passwordRequested = display.getDssClientPasswordRequested();
 				// Prevent race condition on currentTask
 				synchronized (this) {
 					if((currentTask != null) && !currentTask.isDone()) {
 						currentTask.cancel(true);
 					}
 
-					task = executor.submit(() -> flow.execute(this, request));
+					task = executor.submit(() -> executeWithPasswordRequested(flow, request, passwordRequested));
 					currentTask = task;
 				}
 
@@ -171,6 +172,17 @@ public class InternalAPI implements EsupDSSClientAPI {
 			}
 			feedback.setApiVersion(this.getAppConfig().getApplicationVersion());
 			feedback.setInfo(this.getEnvironmentInfo());
+		}
+	}
+
+	private <I, O> Execution<O> executeWithPasswordRequested(Flow<I, O> flow, I request,
+			Runnable passwordRequested) throws Exception {
+		Runnable previousPasswordRequested = display.getDssClientPasswordRequested();
+		display.setDssClientPasswordRequested(passwordRequested);
+		try {
+			return flow.execute(this, request);
+		} finally {
+			display.setDssClientPasswordRequested(previousPasswordRequested);
 		}
 	}
 

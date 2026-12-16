@@ -28,6 +28,11 @@ public interface EsupDSSClientPasswordInputCallback extends PasswordInputCallbac
 	 */
 	default void setPinStatus(PinStatus pinStatus) { }
 
+	/** Allows another prompt only after a confirmed incorrect PIN. */
+	default boolean retryPin(PinStatus pinStatus) { return false; }
+
+	default void resetPinError() { }
+
 	void setPasswordPrompt(String passwordPrompt);
 	
 }

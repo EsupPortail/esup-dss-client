@@ -123,6 +123,10 @@ public class DssClientDocumentConfirmationTest {
 				assertEquals(I18n.text("signing.pin.remaining", 3),
 						((Label) stage.get().getScene().lookup("#signing-pin-status")).getText());
 			});
+			assertTrue(callback.retryPin(new org.esupportail.esupdssclient.api.PinStatus(3,
+					org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN)));
+			onFx(() -> assertTrue(((Label) stage.get().getScene().lookup("#signing-pin-status"))
+					.getStyle().contains("#b42318")));
 			callback.setPinStatus(new org.esupportail.esupdssclient.api.PinStatus(null,
 					org.esupportail.esupdssclient.api.PinStatus.State.FINAL_TRY));
 			onFx(() -> assertEquals(I18n.text("signing.pin.final_try"),
@@ -151,6 +155,64 @@ public class DssClientDocumentConfirmationTest {
 				display.get().finishDssClientSigningSession();
 			});
 			confirmation.interrupt();
+		}
+	}
+
+	@Test
+	public void largeSignatureListScrollsWithoutGrowingWindow() throws Exception {
+		AtomicReference<StandaloneUIDisplay> display = new AtomicReference<>();
+		AtomicReference<Stage> stage = new AtomicReference<>();
+		onFx(() -> {
+			StandaloneUIDisplay uiDisplay = new StandaloneUIDisplay();
+			display.set(uiDisplay);
+			Field field = StandaloneUIDisplay.class.getDeclaredField("blockingStage");
+			field.setAccessible(true);
+			stage.set((Stage) field.get(uiDisplay));
+			uiDisplay.startDssClientSigningSession();
+		});
+		AtomicReference<Double> windowHeight = new AtomicReference<>();
+		AtomicReference<Double> windowWidth = new AtomicReference<>();
+		onFx(() -> {
+			windowHeight.set(stage.get().getHeight());
+			windowWidth.set(stage.get().getWidth());
+		});
+		List<List<DssClientDocument>> documents = java.util.Collections.nCopies(100,
+				List.of(new DssClientDocument("document.pdf", "a".repeat(64))));
+		CompletableFuture<Boolean> result = CompletableFuture.supplyAsync(() -> {
+			try {
+				return display.get().confirmDssClientSignature(documents, "https://signature.example.org");
+			} catch (InterruptedException error) {
+				throw new RuntimeException(error);
+			}
+		});
+		try {
+			AtomicBoolean shown = new AtomicBoolean();
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			while (!shown.get() && System.nanoTime() < deadline) {
+				onFx(() -> shown.set(stage.get().getScene().lookup("#signing-document-scroll") != null));
+				if (!shown.get()) {
+					Thread.sleep(20);
+				}
+			}
+			assertTrue(shown.get());
+			onFx(() -> {
+				stage.get().getScene().getRoot().applyCss();
+				stage.get().getScene().getRoot().layout();
+				javafx.scene.control.ScrollPane scroll = (javafx.scene.control.ScrollPane) stage.get().getScene().lookup("#signing-document-scroll");
+				assertTrue(scroll.getHeight() <= 360);
+				assertTrue(scroll.getViewportBounds().getHeight() > 0);
+				assertTrue(scroll.getContent().getLayoutBounds().getHeight() > scroll.getViewportBounds().getHeight());
+				scroll.setVvalue(1);
+				assertEquals(1, scroll.getVvalue(), 0.001);
+				assertEquals(windowHeight.get(), stage.get().getHeight(), 1);
+				assertEquals(windowWidth.get(), stage.get().getWidth(), 1);
+				Button confirm = (Button) stage.get().getScene().lookup("#signing-confirm");
+				assertTrue(confirm.localToScene(confirm.getBoundsInLocal()).getMaxY() <= stage.get().getScene().getHeight());
+				((Button) stage.get().getScene().lookup("#signing-cancel")).fire();
+			});
+			assertFalse(result.get(5, TimeUnit.SECONDS));
+		} finally {
+			onFx(() -> display.get().finishDssClientSigningSession());
 		}
 	}
 
@@ -223,12 +285,23 @@ public class DssClientDocumentConfirmationTest {
 					double width = stage.getWidth();
 					double height = stage.getHeight();
 					display.setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.SIGNATURE);
-					javafx.scene.Parent pin = javafx.fxml.FXMLLoader.load(getClass().getResource("/fxml/password-input.fxml"), I18n.bundle("bundles/api"));
+					javafx.fxml.FXMLLoader pinLoader = new javafx.fxml.FXMLLoader(getClass().getResource("/fxml/password-input.fxml"), I18n.bundle("bundles/api"));
+					javafx.scene.Parent pin = pinLoader.load();
+					((org.esupportail.esupdssclient.view.ui.PasswordInputController) pinLoader.getController())
+							.init(null, "Esup-DSS-Client", "signing.pin.incorrect");
 					show.invoke(display, pin, true);
 					Platform.runLater(() -> {
 						try {
 							assertEquals(width, stage.getWidth(), 0.01);
 							assertEquals(height, stage.getHeight(), 0.01);
+							Label pinError = (Label) stage.getScene().lookup("#pin-error");
+							javafx.scene.control.PasswordField passwordField = (javafx.scene.control.PasswordField) stage.getScene().lookup("#password");
+							assertEquals(I18n.text("signing.pin.incorrect"), pinError.getText());
+							assertTrue(pinError.isVisible());
+							assertTrue(pinError.getStyle().contains("#b42318"));
+							assertTrue(passwordField.getText().isEmpty());
+							assertTrue(pinError.localToScene(pinError.getBoundsInLocal()).getMinY()
+									>= passwordField.localToScene(passwordField.getBoundsInLocal()).getMaxY());
 							snapshot(stage, "signature");
 							captured.complete(null);
 						} catch (Throwable error) { captured.completeExceptionally(error); }
@@ -239,6 +312,113 @@ public class DssClientDocumentConfirmationTest {
 			settled.play();
 		});
 		captured.get(10, TimeUnit.SECONDS);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void pinCanOnlyBeSubmittedOnceByButtonOrEnter() throws Exception {
+		onFx(() -> {
+			for (boolean enterFirst : new boolean[] { false, true }) {
+				javafx.fxml.FXMLLoader loader = new javafx.fxml.FXMLLoader(getClass().getResource("/fxml/password-input.fxml"), I18n.bundle("bundles/api"));
+				javafx.scene.Parent view = loader.load();
+				org.esupportail.esupdssclient.view.core.UIOperation<char[]> operation = org.mockito.Mockito.mock(org.esupportail.esupdssclient.view.core.UIOperation.class);
+				((org.esupportail.esupdssclient.view.ui.PasswordInputController) loader.getController()).setUIOperation(operation);
+				javafx.scene.control.PasswordField field = (javafx.scene.control.PasswordField) view.lookup("#password");
+				Button submit = (Button) view.lookup("#ok");
+				Button cancel = (Button) view.lookup("#cancel");
+				field.setText("1234");
+				if (enterFirst) {
+					field.getOnAction().handle(new javafx.event.ActionEvent());
+				} else {
+					submit.fire();
+				}
+				// Simulate even already queued events, bypassing disabled controls.
+				submit.getOnAction().handle(new javafx.event.ActionEvent());
+				field.getOnAction().handle(new javafx.event.ActionEvent());
+				cancel.getOnAction().handle(new javafx.event.ActionEvent());
+				org.mockito.Mockito.verify(operation, org.mockito.Mockito.times(1)).signalEnd(org.mockito.ArgumentMatchers.any(char[].class));
+				org.mockito.Mockito.verify(operation, org.mockito.Mockito.never()).signalUserCancel();
+				assertTrue(field.isDisabled());
+				assertTrue(field.getText().isEmpty());
+				assertTrue(submit.isDisabled());
+				assertTrue(cancel.isDisabled());
+			}
+		});
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void emptyPinAndRepeatedCancellationCannotSubmitASecret() throws Exception {
+		onFx(() -> {
+			javafx.fxml.FXMLLoader loader = new javafx.fxml.FXMLLoader(getClass().getResource("/fxml/password-input.fxml"), I18n.bundle("bundles/api"));
+			javafx.scene.Parent view = loader.load();
+			org.esupportail.esupdssclient.view.core.UIOperation<char[]> operation = org.mockito.Mockito.mock(org.esupportail.esupdssclient.view.core.UIOperation.class);
+			((org.esupportail.esupdssclient.view.ui.PasswordInputController) loader.getController()).setUIOperation(operation);
+			javafx.scene.control.PasswordField field = (javafx.scene.control.PasswordField) view.lookup("#password");
+			field.getOnAction().handle(new javafx.event.ActionEvent());
+			Button cancel = (Button) view.lookup("#cancel");
+			cancel.getOnAction().handle(new javafx.event.ActionEvent());
+			cancel.getOnAction().handle(new javafx.event.ActionEvent());
+			org.mockito.Mockito.verify(operation, org.mockito.Mockito.times(1)).signalUserCancel();
+			org.mockito.Mockito.verify(operation, org.mockito.Mockito.never()).signalEnd(org.mockito.ArgumentMatchers.any(char[].class));
+		});
+	}
+
+	@Test
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	public void passwordDuringCertificateSelectionUsesSignatureStepTexts() throws Exception {
+		Field configField = org.esupportail.esupdssclient.EsupDSSClientLauncher.class.getDeclaredField("config");
+		configField.setAccessible(true);
+		Object previousConfig = configField.get(null);
+		org.esupportail.esupdssclient.api.AppConfig appConfig = new org.esupportail.esupdssclient.api.AppConfig();
+		appConfig.setApplicationName("Esup-DSS-Client");
+		configField.set(null, appConfig);
+		AtomicReference<StandaloneUIDisplay> display = new AtomicReference<>();
+		AtomicReference<Stage> stage = new AtomicReference<>();
+		try {
+			onFx(() -> {
+				StandaloneUIDisplay uiDisplay = new StandaloneUIDisplay();
+				display.set(uiDisplay);
+				Field field = StandaloneUIDisplay.class.getDeclaredField("blockingStage");
+				field.setAccessible(true);
+				stage.set((Stage) field.get(uiDisplay));
+				uiDisplay.startDssClientSigningSession();
+				uiDisplay.setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
+			});
+			org.esupportail.esupdssclient.api.flow.OperationFactory operationFactory =
+					org.mockito.Mockito.mock(org.esupportail.esupdssclient.api.flow.OperationFactory.class);
+			org.esupportail.esupdssclient.api.flow.Operation operation =
+					org.mockito.Mockito.mock(org.esupportail.esupdssclient.api.flow.Operation.class);
+			org.mockito.Mockito.when(operationFactory.getOperation(org.mockito.ArgumentMatchers.any(),
+					org.mockito.ArgumentMatchers.any(Object[].class))).thenReturn(operation);
+			org.mockito.Mockito.when(operation.perform()).thenAnswer(invocation -> {
+				onFx(() -> {
+					Label instruction = (Label) stage.get().getScene().lookup("#signing-instruction");
+					assertEquals(I18n.text("signing.instruction.secret"), instruction.getText());
+					javafx.scene.Parent activeStep = (javafx.scene.Parent) stage.get().getScene().lookup(".wss-step-active");
+					Label stepNumber = (Label) activeStep.getChildrenUnmodifiable().get(0);
+					assertEquals("3", stepNumber.getText());
+				});
+				return new org.esupportail.esupdssclient.api.flow.OperationResult<>("test".toCharArray());
+			});
+			display.get().setOperationFactory(operationFactory);
+			Runnable passwordRequested = org.mockito.Mockito.mock(Runnable.class);
+			display.get().setDssClientPasswordRequested(passwordRequested);
+			assertArrayEquals("test".toCharArray(), display.get().getPasswordInputCallback().getPassword());
+			org.mockito.Mockito.verify(passwordRequested).run();
+			display.get().setDssClientPasswordRequested(null);
+			assertArrayEquals("test".toCharArray(), display.get().getPasswordInputCallback().getPassword());
+			org.mockito.Mockito.verifyNoMoreInteractions(passwordRequested);
+			onFx(() -> {
+				Label instruction = (Label) stage.get().getScene().lookup("#signing-instruction");
+				assertEquals(I18n.text("signing.instruction.wait"), instruction.getText());
+			});
+		} finally {
+			configField.set(null, previousConfig);
+			if (display.get() != null) {
+				onFx(() -> display.get().finishDssClientSigningSession());
+			}
+		}
 	}
 
 	private void onFx(CheckedRunnable action) throws Exception {

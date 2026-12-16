@@ -42,6 +42,7 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     @SuppressWarnings("unchecked")
     protected Execution<GetCertificateResponse> process(final EsupDSSClientAPI api, final GetCertificateRequest req) throws Exception {
     	SignatureTokenConnection token = null;
+        boolean certificateSelected = false;
     	try {
     		Product defaultProduct = api.getAppConfig().getDefaultProduct();
     		while (true) {
@@ -118,8 +119,11 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     											"certificates.flow.finished"
     									}).perform();
     								}
-    								return new Execution<GetCertificateResponse>(resp);
+                                    certificateSelected = true;
+                                    return new Execution<GetCertificateResponse>(resp);
     							} else if (selectPrivateKeyOperationResult.getStatus().equals(CoreOperationStatus.BACK)) {
+                                    token.close();
+                                    token = null;
     								continue;
     							} else {
     								return this.handleErrorOperationResult(selectPrivateKeyOperationResult);
@@ -140,16 +144,14 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     	} catch (final Exception e) {
     		logger.error("Flow error", e);
     		throw this.handleException(e);
-    	} finally {
-    		if (token != null) {
-    			if (req.isCloseToken()) {
-    				try {
-    					token.close();
-    				} catch (final Exception e) {
-    					logger.error("Exception when closing token", e);
-    				}
-    			}
-    		}
-    	}
+        } finally {
+            if (token != null && (req.isCloseToken() || !certificateSelected)) {
+                try {
+                    token.close();
+                } catch (final Exception e) {
+                    logger.error("Exception when closing token", e);
+                }
+            }
+        }
     }
 }

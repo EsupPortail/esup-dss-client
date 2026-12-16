@@ -184,7 +184,7 @@ public class OpenSCSignatureToken implements SignatureTokenConnection {
         }
     }
 
-    public PinStatus readPinStatus(DSSPrivateKeyEntry key) {
+    public synchronized PinStatus readPinStatus(DSSPrivateKeyEntry key) {
         PinStatus status = new PinStatus(
                 null, PinStatus.State.UNKNOWN);
         if (slot.isBlank() || resolvedId == null) {

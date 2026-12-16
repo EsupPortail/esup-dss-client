@@ -8,6 +8,7 @@ import eu.europa.esig.dss.enumerations.EncryptionAlgorithm;
 import eu.europa.esig.dss.model.SignatureValue;
 import eu.europa.esig.dss.model.ToBeSigned;
 import eu.europa.esig.dss.model.x509.CertificateToken;
+import eu.europa.esig.dss.token.SignatureTokenConnection;
 import org.esupportail.esupdssclient.StandaloneUIDisplay;
 import org.esupportail.esupdssclient.api.*;
 import org.esupportail.esupdssclient.api.flow.BasicOperationStatus;
@@ -590,6 +591,117 @@ public class DssClientWebSocketServiceTest {
 		executor.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
 	}
 
+	@Test
+	public void passwordRequestNotifiesServerBeforeCertificateResponseOnlyOnce() throws Exception {
+		checkSecretRequested(false);
+	}
+
+	@Test
+	public void cancelledCertificateRequestDoesNotNotifySecretRequested() throws Exception {
+		checkSecretRequested(true);
+	}
+
+	private void checkSecretRequested(boolean cancelDuringSelection) throws Exception {
+		WebSocketContext context = context();
+		Execution<GetCertificateResponse> execution = context.api.getCertificate(new GetCertificateRequest());
+		String cancellation = "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}";
+		context.service.onText(context.webSocket, cancellation, true);
+		awaitSigning(context.service);
+		clearInvocations(context.webSocket, context.uiDisplay);
+		java.util.concurrent.atomic.AtomicReference<Runnable> listener = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<Runnable> savedListener = new java.util.concurrent.atomic.AtomicReference<>();
+		doAnswer(invocation -> {
+			listener.set(invocation.getArgument(0));
+			return null;
+		}).when(context.uiDisplay).setDssClientPasswordRequested(any());
+		when(context.api.getCertificate(any(GetCertificateRequest.class))).thenAnswer(invocation -> {
+			Runnable passwordRequested = listener.get();
+			assertTrue(passwordRequested != null);
+			savedListener.set(passwordRequested);
+			if (cancelDuringSelection) {
+				context.service.onText(context.webSocket, cancellation, true);
+			}
+			passwordRequested.run();
+			passwordRequested.run();
+			if (!cancelDuringSelection) {
+				JsonObject progress = lastSentMessage(context.webSocket);
+				assertEquals("workflow_progress", progress.get("type").getAsString());
+				assertEquals("secret_requested", progress.get("phase").getAsString());
+				assertEquals("session-1", progress.get("sessionId").getAsString());
+				assertEquals("certificate-1", progress.get("correlationId").getAsString());
+			}
+			return execution;
+		});
+		try {
+			sendCertificateRequest(context);
+			assertTrue(listener.get() == null);
+			// A delayed callback after certificate_response must also be ignored.
+			savedListener.get().run();
+			org.mockito.ArgumentCaptor<CharSequence> payload = org.mockito.ArgumentCaptor.forClass(CharSequence.class);
+			verify(context.webSocket, atLeastOnce()).sendText(payload.capture(), anyBoolean());
+			long notifications = payload.getAllValues().stream()
+					.map(value -> JsonParser.parseString(value.toString()).getAsJsonObject())
+					.filter(message -> message.has("phase") && "secret_requested".equals(message.get("phase").getAsString()))
+					.count();
+			if (cancelDuringSelection) {
+				assertEquals(0, notifications);
+			} else {
+				assertEquals(1, notifications);
+				assertEquals("certificate_response", lastSentMessage(context.webSocket).get("type").getAsString());
+			}
+		} finally {
+			context.service.stop();
+		}
+	}
+
+	@Test
+	public void cancellationClosesRetainedCertificateConnection() throws Exception {
+		WebSocketContext context = context();
+		SignatureTokenConnection signatureTokenConnection =
+				mock(SignatureTokenConnection.class);
+		when(context.api.getTokenConnection(any(TokenId.class))).thenReturn(signatureTokenConnection);
+		try {
+			context.service.onText(context.webSocket,
+					"{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+			awaitSigning(context.service);
+			verify(signatureTokenConnection).close();
+		} finally {
+			context.service.stop();
+		}
+	}
+
+	@Test
+	public void cancellationDuringCertificateSelectionClosesLateConnection() throws Exception {
+		WebSocketContext context = context();
+		Execution<GetCertificateResponse> execution = context.api.getCertificate(new GetCertificateRequest());
+		String cancellation = "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}";
+		context.service.onText(context.webSocket, cancellation, true);
+		awaitSigning(context.service);
+		SignatureTokenConnection signatureTokenConnection =
+				mock(SignatureTokenConnection.class);
+		when(context.api.getTokenConnection(any(TokenId.class))).thenReturn(signatureTokenConnection);
+		when(context.api.getCertificate(any(GetCertificateRequest.class))).thenAnswer(invocation -> {
+			context.service.onText(context.webSocket, cancellation, true);
+			return execution;
+		});
+		try {
+			sendCertificateRequest(context);
+			verify(signatureTokenConnection).close();
+		} finally {
+			context.service.stop();
+		}
+	}
+
+	@Test
+	public void stopClosesRetainedCertificateConnection() throws Exception {
+		WebSocketContext context = context();
+		SignatureTokenConnection signatureTokenConnection =
+				mock(SignatureTokenConnection.class);
+		when(context.api.getTokenConnection(any(TokenId.class))).thenReturn(signatureTokenConnection);
+		context.service.stop();
+		verify(signatureTokenConnection, org.mockito.Mockito.timeout(5000)).close();
+	}
+
 	private WebSocketContext context() throws Exception {
 		return context(new DssClientSigningCoordinator(), "device-id");
 	}
@@ -612,6 +724,10 @@ public class DssClientWebSocketServiceTest {
 		context.service.onText(context.webSocket,
 				"{\"type\":\"certificate_request\",\"sessionId\":\"session-1\",\"correlationId\":\"certificate-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"documents\":" + documents + "}", true);
 		awaitSigning(context.service);
+		org.mockito.ArgumentCaptor<GetCertificateRequest> request =
+				org.mockito.ArgumentCaptor.forClass(GetCertificateRequest.class);
+		verify(context.api).getCertificate(request.capture());
+		assertFalse(request.getValue().isCloseToken());
 		clearInvocations(context.webSocket, context.api);
 		return context;
 	}

@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import eu.europa.esig.dss.enumerations.DigestAlgorithm;
 import eu.europa.esig.dss.model.ToBeSigned;
+import eu.europa.esig.dss.token.SignatureTokenConnection;
 import eu.europa.esig.dss.model.x509.CertificateToken;
 import org.esupportail.esupdssclient.StandaloneUIDisplay;
 import org.esupportail.esupdssclient.api.*;
@@ -189,7 +190,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 		abortActiveSession();
 		scheduler.shutdownNow();
-		signingExecutor.shutdownNow();
+		// Let queued token cleanup finish after any running signing operation.
+		signingExecutor.shutdown();
 		statusListener.accept(DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
 	}
 
@@ -432,7 +434,20 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			action.run();
 		} finally {
 			uiDisplay.setDssClientCancellation(null);
+			if (activeSession != session) {
+				closeSessionToken(session);
+			}
 		}
+	}
+
+	private synchronized void notifySecretRequested(SigningSession session, String correlationId) {
+		if (activeSession != session || session.secretRequested || session.certificate != null
+				|| !correlationId.equals(session.correlationId) || !requestActive(session)) {
+			return;
+		}
+		session.secretRequested = true;
+		send(Map.of("type", "workflow_progress", "sessionId", session.sessionId,
+				"correlationId", correlationId, "phase", "secret_requested"));
 	}
 
 	private void processCertificateRequest(JsonObject message, SigningSession session) {
@@ -464,7 +479,18 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			uiDisplay.setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
 			send(Map.of("type", "workflow_progress", "sessionId", sessionId,
 					"correlationId", correlationId, "phase", "certificate_selection"));
-			Execution<GetCertificateResponse> execution = api.getCertificate(new GetCertificateRequest());
+			GetCertificateRequest request = new GetCertificateRequest();
+			request.setCloseToken(false);
+			Execution<GetCertificateResponse> execution;
+			uiDisplay.setDssClientPasswordRequested(() -> notifySecretRequested(session, correlationId));
+			try {
+				execution = api.getCertificate(request);
+			} finally {
+				uiDisplay.setDssClientPasswordRequested(null);
+			}
+			if (execution.isSuccess()) {
+				session.certificate = execution.getResponse();
+			}
 			if (activeSession != session) {
 				return;
 			}
@@ -478,7 +504,6 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				return;
 			}
 			GetCertificateResponse certificate = execution.getResponse();
-			session.certificate = certificate;
 			logger.info("Certificate selected for correlationId={}, tokenId={}, keyId={}, encryptionAlgorithm={}",
 					correlationId,
 					certificate.getTokenId() != null ? certificate.getTokenId().getId() : null,
@@ -661,11 +686,31 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	private synchronized void finishWssUiFlow() {
 		SigningSession session = activeSession;
 		activeSession = null;
+		if (session != null) {
+			signingExecutor.execute(() -> closeSessionToken(session));
+		}
 		if (session != null && session.timeout != null) {
 			session.timeout.cancel(false);
 		}
 		uiDisplay.finishDssClientSigningSession();
 		signingCoordinator.release(this);
+	}
+
+	// Runs on signingExecutor so cancellation cannot close a token while it is in use.
+	private void closeSessionToken(SigningSession session) {
+		GetCertificateResponse certificate = session.certificate;
+		session.certificate = null;
+		if (certificate != null && certificate.getTokenId() != null) {
+			SignatureTokenConnection signatureTokenConnection =
+					api.getTokenConnection(certificate.getTokenId());
+			if (signatureTokenConnection != null) {
+				try {
+					signatureTokenConnection.close();
+				} catch (Exception e) {
+					logger.warn("Unable to close signing session token", e);
+				}
+			}
+		}
 	}
 
 	private synchronized void abortActiveSession() {
@@ -858,6 +903,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		private final DocumentContext documentContext;
 		private volatile String correlationId;
 		private volatile GetCertificateResponse certificate;
+		private boolean secretRequested;
 		private List<List<DssClientDocument>> documents;
 		private volatile long deadlineNanos;
 		private volatile ScheduledFuture<?> timeout;

@@ -157,6 +157,7 @@ public class OpenSCProductAdapter implements ProductAdapter {
 		private java.util.concurrent.ExecutorService pinStatusExecutorService;
 		private java.util.concurrent.Future<?> pinStatusFuture;
 		private long pinStatusGeneration;
+		private int failedPinAttempts;
 		private final Function<KeyStore.PasswordProtection, SignatureTokenConnection> tokenFactory;
 
 		public OpenSCTokenProxy(PasswordInputCallback callback) {
@@ -198,6 +199,10 @@ public class OpenSCProductAdapter implements ProductAdapter {
 
 		@Override
 		public void close() {
+			failedPinAttempts = 0;
+			if (callback instanceof EsupDSSClientPasswordInputCallback) {
+				((EsupDSSClientPasswordInputCallback) callback).resetPinError();
+			}
 			cancelPinStatusRead();
 			if (pinStatusExecutorService != null) {
 				pinStatusExecutorService.shutdownNow();
@@ -274,61 +279,97 @@ public class OpenSCProductAdapter implements ProductAdapter {
 			return keyConnection.getKeys();
 		}
 
-		@Override
-		public SignatureValue sign(ToBeSigned toBeSigned, DigestAlgorithm digestAlgorithm, DSSPrivateKeyEntry keyEntry)
-				throws DSSException {
+		private SignatureValue signWithPinRetry(DSSPrivateKeyEntry key,
+				Function<SignatureTokenConnection, SignatureValue> signing) {
 			if (authenticatedConnection == null) {
-				publishPinStatus(keyEntry);
+				publishPinStatus(key);
 			}
+			while (true) {
+				try {
+					initSignatureTokenConnectionPassword();
+					return signing.apply(authenticatedConnection);
+				} catch (RuntimeException e) {
+					boolean incorrect = hasPinError(e, "CKR_PIN_INCORRECT");
+					boolean locked = hasPinError(e, "CKR_PIN_LOCKED");
+					if (!incorrect && !locked) {
+						throw e;
+					}
+					if (incorrect) {
+						failedPinAttempts++;
+					}
+					clearAuthentication();
+					cancelPinStatusRead();
+					PinStatus status = new PinStatus(null, PinStatus.State.UNKNOWN);
+					if (keyConnection instanceof OpenSCSignatureToken) {
+						status = ((OpenSCSignatureToken) keyConnection).readPinStatus(key);
+					}
+					if (status == null) {
+						status = new PinStatus(null, PinStatus.State.UNKNOWN);
+					}
+					if (callback instanceof EsupDSSClientPasswordInputCallback) {
+						((EsupDSSClientPasswordInputCallback) callback).setPinStatus(status);
+					}
+					if (locked || status.getState() == PinStatus.State.LOCKED
+							|| Integer.valueOf(0).equals(status.getRemaining())) {
+						throw new PinRetryException("signing.pin.locked", e);
+					}
+					if (failedPinAttempts >= 2 && (Integer.valueOf(1).equals(status.getRemaining())
+							|| status.getState() == PinStatus.State.FINAL_TRY)) {
+						throw new PinRetryException("signing.pin.too_many", e);
+					}
+					if (status.getRemaining() == null && status.getState() == PinStatus.State.UNKNOWN) {
+						throw new PinRetryException("signing.pin.status_unavailable", e);
+					}
+					if (!(callback instanceof EsupDSSClientPasswordInputCallback)
+							|| !((EsupDSSClientPasswordInputCallback) callback).retryPin(status)) {
+						throw e;
+					}
+				}
+			}
+		}
+
+		private boolean hasPinError(Throwable failure, String code) {
+			for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+				if (cause.getMessage() != null && java.util.regex.Pattern.compile("\\b" + code + "\\b")
+						.matcher(cause.getMessage()).find()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private void clearAuthentication() {
+			SignatureTokenConnection connection = authenticatedConnection;
+			KeyStore.PasswordProtection password = authenticatedPassword;
+			authenticatedConnection = null;
+			authenticatedPassword = null;
 			try {
-				initSignatureTokenConnectionPassword();
-				return authenticatedConnection.sign(toBeSigned, digestAlgorithm, keyEntry);
-			} catch (RuntimeException e) {
-				publishPinStatus(keyEntry);
-				throw e;
+				if (connection != null) {
+					connection.close();
+				}
+			} finally {
+				destroyPassword(password);
 			}
 		}
 
 		@Override
-		public SignatureValue sign(ToBeSigned toBeSigned, SignatureAlgorithm signatureAlgorithm, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			if (authenticatedConnection == null) {
-				publishPinStatus(dssPrivateKeyEntry);
-			}
-			try {
-				initSignatureTokenConnectionPassword();
-				return authenticatedConnection.sign(toBeSigned, signatureAlgorithm, dssPrivateKeyEntry);
-			} catch (RuntimeException e) {
-				publishPinStatus(dssPrivateKeyEntry);
-				throw e;
-			}
+		public SignatureValue sign(ToBeSigned value, DigestAlgorithm algorithm, DSSPrivateKeyEntry key) {
+			return signWithPinRetry(key, token -> token.sign(value, algorithm, key));
 		}
 
 		@Override
-		public SignatureValue signDigest(Digest digest, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			if (authenticatedConnection == null) {
-				publishPinStatus(dssPrivateKeyEntry);
-			}
-			try {
-				initSignatureTokenConnectionPassword();
-				return authenticatedConnection.signDigest(digest, dssPrivateKeyEntry);
-			} catch (RuntimeException e) {
-				publishPinStatus(dssPrivateKeyEntry);
-				throw e;
-			}
+		public SignatureValue sign(ToBeSigned value, SignatureAlgorithm algorithm, DSSPrivateKeyEntry key) {
+			return signWithPinRetry(key, token -> token.sign(value, algorithm, key));
 		}
 
 		@Override
-		public SignatureValue signDigest(Digest digest, SignatureAlgorithm signatureAlgorithm, DSSPrivateKeyEntry dssPrivateKeyEntry) throws DSSException {
-			if (authenticatedConnection == null) {
-				publishPinStatus(dssPrivateKeyEntry);
-			}
-			try {
-				initSignatureTokenConnectionPassword();
-				return authenticatedConnection.signDigest(digest, signatureAlgorithm, dssPrivateKeyEntry);
-			} catch (RuntimeException e) {
-				publishPinStatus(dssPrivateKeyEntry);
-				throw e;
-			}
+		public SignatureValue signDigest(Digest digest, DSSPrivateKeyEntry key) {
+			return signWithPinRetry(key, token -> token.signDigest(digest, key));
+		}
+
+		@Override
+		public SignatureValue signDigest(Digest digest, SignatureAlgorithm algorithm, DSSPrivateKeyEntry key) {
+			return signWithPinRetry(key, token -> token.signDigest(digest, algorithm, key));
 		}
 	}
 }

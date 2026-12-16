@@ -91,6 +91,22 @@ public class StandaloneUIDisplay implements UIDisplay {
 		}
 	}
 
+	private final ThreadLocal<Runnable> dssClientPasswordRequested = new ThreadLocal<>();
+
+	@Override
+	public Runnable getDssClientPasswordRequested() {
+		return dssClientPasswordRequested.get();
+	}
+
+	@Override
+	public void setDssClientPasswordRequested(Runnable passwordRequested) {
+		if (passwordRequested == null) {
+			dssClientPasswordRequested.remove();
+		} else {
+			dssClientPasswordRequested.set(passwordRequested);
+		}
+	}
+
 	private void display(Parent panel, boolean blockingOperation) {
 		java.util.function.BooleanSupplier cancellation = dssClientCancellation.get();
 		logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
@@ -222,6 +238,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			dssClientCompleted = 0;
 			dssClientTotal = 0;
 			pinStatus = null;
+			dssClientPinFailure = false;
 			dssClientWaiting = false;
 			blockingStage.setResizable(true);
 			StageCentering.positionOnRightmostScreenRightThird(blockingStage);
@@ -266,6 +283,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 	private int dssClientCompleted;
 	private int dssClientTotal;
 	private PinStatus pinStatus;
+	private boolean dssClientPinFailure;
 	private boolean dssClientWaiting;
 
 	public void updateDssClientSignatureProgress(int completed, int total) {
@@ -347,6 +365,10 @@ public class StandaloneUIDisplay implements UIDisplay {
 		}
 		pin.setVisible(!pin.getText().isEmpty());
 		pin.setManaged(pin.isVisible());
+		if (dssClientPinFailure || pinStatus != null && (Integer.valueOf(1).equals(pinStatus.getRemaining())
+				|| pinStatus.getState() != PinStatus.State.UNKNOWN)) {
+			pin.setStyle("-fx-text-fill: #b42318;");
+		}
 		VBox header = new VBox(8, stepper, dssClientCountdown, completed, instruction, pin);
 		header.setPadding(new Insets(0, 14, 8, 14));
 		return header;
@@ -434,6 +456,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 	private final class FlowPasswordCallback implements EsupDSSClientPasswordInputCallback {
 		
 		private String passwordPrompt;
+		private volatile String pinErrorKey;
 		
 		public FlowPasswordCallback() {
 			this.passwordPrompt = null;
@@ -443,20 +466,56 @@ public class StandaloneUIDisplay implements UIDisplay {
 		public void setPinStatus(PinStatus status) {
 			Platform.runLater(() -> {
 				pinStatus = status;
+				if (Integer.valueOf(1).equals(status.getRemaining()) || status.getState() == PinStatus.State.FINAL_TRY) {
+					if (pinErrorKey == null) {
+						pinErrorKey = "signing.pin.last_warning";
+					}
+					Node errorNode = blockingContainer.lookup("#pin-error");
+					if (errorNode instanceof Label error) {
+						error.setText(I18n.text(pinErrorKey));
+						error.setVisible(true);
+						error.setManaged(true);
+					}
+				}
 				refreshDssClientHeader();
 			});
 		}
 
 		@Override
+		public void resetPinError() {
+			pinErrorKey = null;
+		}
+
+		@Override
+		public boolean retryPin(PinStatus status) {
+			pinErrorKey = "signing.pin.incorrect";
+			if (Integer.valueOf(1).equals(status.getRemaining()) || status.getState() == PinStatus.State.FINAL_TRY) {
+				pinErrorKey = "signing.pin.incorrect.last";
+			}
+			Platform.runLater(() -> {
+				dssClientPinFailure = true;
+				refreshDssClientHeader();
+			});
+			return true;
+		}
+
+		@Override
 		public char[] getPassword() {
 			logger.info("Request password");
+			Runnable passwordRequested = dssClientPasswordRequested.get();
+			if (passwordRequested != null) {
+				passwordRequested.run();
+			}
 			Platform.runLater(() -> {
+				if (dssClientSigningSessionActive) {
+					dssClientSigningStep = DssClientSigningStep.SIGNATURE;
+				}
 				dssClientWaiting = false;
 				refreshDssClientHeader();
 			});
 			@SuppressWarnings("unchecked")
 			final OperationResult<Object> passwordResult = StandaloneUIDisplay.this.operationFactory.getOperation(
-					UIOperation.class, "/fxml/password-input.fxml", passwordPrompt, EsupDSSClientLauncher.getConfig().getApplicationName()).perform();
+					UIOperation.class, "/fxml/password-input.fxml", passwordPrompt, EsupDSSClientLauncher.getConfig().getApplicationName(), pinErrorKey).perform();
 			if(passwordResult.getStatus().equals(BasicOperationStatus.SUCCESS)) {
 				Platform.runLater(() -> {
 					dssClientWaiting = true;
@@ -568,7 +627,11 @@ public class StandaloneUIDisplay implements UIDisplay {
 				documentList.getChildren().add(groupList);
 			}
 			ScrollPane documentScroll = new ScrollPane(documentList);
+			documentScroll.setId("signing-document-scroll");
 			documentScroll.setFitToWidth(true);
+			documentScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+			documentScroll.setMinHeight(0);
+			documentScroll.setMaxHeight(360);
 			documentScroll.setPrefViewportHeight(Math.min(360, 110 * fileCount + 40 * documents.size()));
 			VBox.setVgrow(documentScroll, javafx.scene.layout.Priority.ALWAYS);
 			Label provenance = new Label(I18n.text("signing.origin", origin == null ? "esup-signature" : origin));

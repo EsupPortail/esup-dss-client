@@ -13,8 +13,9 @@
  */
 package org.esupportail.esupdssclient.view.ui;
 
-import javafx.event.ActionEvent;
-import javafx.event.EventHandler;
+import javafx.application.Platform;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.scene.control.Button;
@@ -41,20 +42,51 @@ public class PasswordInputController extends AbstractUIOperationController<char[
 	@FXML
 	private PasswordField password;
 
+	@FXML
+	private Label pinError;
+
+	private ResourceBundle resourceBundle;
+	private final BooleanProperty completed = new SimpleBooleanProperty(false);
+
 	@Override
 	public void initialize(URL location, ResourceBundle resources) {
-		EventHandler<ActionEvent> handler = event -> signalEnd(password.getText().toCharArray());
-		ok.setOnAction(handler);
-        ok.setDefaultButton(true);
-        cancel.setCancelButton(true);
-		password.setOnAction(handler);
-		cancel.setOnAction(e -> signalUserCancel());
-		ok.disableProperty().bind(password.textProperty().isEmpty());
+		this.resourceBundle = resources;
+		ok.setOnAction(event -> {
+			if (completed.get() || password.isDisabled() || password.getText().isEmpty()) {
+				event.consume();
+				return;
+			}
+			completed.set(true);
+			char[] secret = password.getText().toCharArray();
+			password.clear();
+			signalEnd(secret);
+		});
+		ok.setDefaultButton(true);
+		cancel.setCancelButton(true);
+		password.setOnAction(event -> {
+			event.consume();
+			ok.fire();
+		});
+		cancel.setOnAction(event -> {
+			if (!completed.get()) {
+				completed.set(true);
+				signalUserCancel();
+			}
+		});
+		ok.disableProperty().bind(password.textProperty().isEmpty().or(completed));
+		password.disableProperty().bind(completed);
+		cancel.disableProperty().bind(completed);
 	}
 
 	@Override
 	public void init(Object... params) {
 		StageHelper.getInstance().setTitle((String) params[1], "password.title");
+		if (params.length > 2 && params[2] != null) {
+			pinError.setText(resourceBundle.getString((String) params[2]));
+			pinError.setVisible(true);
+			pinError.setManaged(true);
+		}
+		Platform.runLater(password::requestFocus);
 		final String passwordPrompt = (String) params[0];
 		if(StringUtils.isNotEmpty(passwordPrompt)) {
 			this.passwordPrompt.setText(passwordPrompt);
