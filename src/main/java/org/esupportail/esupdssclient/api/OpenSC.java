@@ -1,5 +1,7 @@
 package org.esupportail.esupdssclient.api;
 
+import org.esupportail.esupdssclient.i18n.I18n;
+
 public class OpenSC implements Product {
 
     private String version;
@@ -16,9 +18,9 @@ public class OpenSC implements Product {
 
     public String getLabel() {
         if (enabled) {
-            return "Gestionnaire de certificats matériels (" + (version != null ? version : "OpenSC") + ")";
+            return I18n.text("product.opensc");
         } else {
-            return "Gestionnaire de certificats matériels (OpenSC non détecté)";
+            return I18n.text("product.opensc.unavailable");
         }
     }
 

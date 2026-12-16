@@ -39,8 +39,17 @@ public class GetCertificateFlowTest {
         runSelection(false, BasicOperationStatus.EXCEPTION, true);
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    @Test
+    public void explicitProductTakesPrecedenceOverApplicationDefault() throws Exception {
+        runSelection(false, BasicOperationStatus.SUCCESS, false, true);
+    }
+
     private void runSelection(boolean closeToken, BasicOperationStatus selectionStatus, boolean closed) throws Exception {
+        runSelection(closeToken, selectionStatus, closed, false);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void runSelection(boolean closeToken, BasicOperationStatus selectionStatus, boolean closed, boolean explicitProduct) throws Exception {
         EsupDSSClientAPI api = mock(EsupDSSClientAPI.class);
         AppConfig appConfig = mock(AppConfig.class);
         ConfiguredKeystore configuredKeystore = new ConfiguredKeystore();
@@ -86,6 +95,7 @@ public class GetCertificateFlowTest {
         flow.setOperationFactory(operationFactory);
         GetCertificateRequest request = new GetCertificateRequest();
         request.setCloseToken(closeToken);
+        if (explicitProduct) { request.setSelectedProduct(configuredKeystore); }
         Execution<GetCertificateResponse> execution;
         try {
             execution = flow.process(api, request);
@@ -95,6 +105,7 @@ public class GetCertificateFlowTest {
             return;
         }
         assertEquals(selectionStatus == BasicOperationStatus.SUCCESS, execution.isSuccess());
+        if (explicitProduct) { verify(appConfig, never()).getDefaultProduct(); }
         if (closed) {
             verify(signatureTokenConnection).close();
         } else {

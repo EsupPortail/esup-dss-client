@@ -52,6 +52,12 @@ public class OpenSCProductAdapter implements ProductAdapter {
 		return new OpenSCTokenProxy(callback);
 	}
 
+    public void publishPinStatus(SignatureTokenConnection signatureTokenConnection, DSSPrivateKeyEntry key) {
+        if (signatureTokenConnection instanceof OpenSCTokenProxy) {
+            ((OpenSCTokenProxy) signatureTokenConnection).publishPinStatus(key);
+        }
+    }
+
 	@Override
 	public boolean accept(Product product) {
 		return (product instanceof OpenSC);

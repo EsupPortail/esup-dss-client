@@ -17,6 +17,11 @@ public class GetCertificateRequest extends EsupDSSClientRequest {
 
     private CertificateFilter certificateFilter;
     private boolean closeToken = true;
+    private transient Product selectedProduct;
+
+    public Product getSelectedProduct() { return selectedProduct; }
+
+    public void setSelectedProduct(Product selectedProduct) { this.selectedProduct = selectedProduct; }
 
     public GetCertificateRequest() {
         super();

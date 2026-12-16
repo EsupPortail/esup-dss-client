@@ -84,7 +84,7 @@ class SignatureFlow extends AbstractCoreFlow<SignatureRequest, SignatureResponse
 										api, map).perform();
 							}
 							
-							if(api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
+							if (!req.isLocalSigning() && api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
 								getOperationFactory().getOperation(UIOperation.class, "/fxml/message.fxml",
 									"signature.flow.finished", api.getAppConfig().getApplicationName()).perform();
 							}

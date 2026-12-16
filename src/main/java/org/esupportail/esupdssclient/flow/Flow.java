@@ -68,6 +68,14 @@ public abstract class Flow<I, O> {
 
 	@SuppressWarnings("unchecked")
 	protected Exception handleException(final Exception e) {
+        String localErrorKey = "exception.failure.message";
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof PinRetryException) {
+                localErrorKey = ((PinRetryException) cause).getMessageKey();
+                break;
+            }
+        }
+        if (display.showLocalSigningError(localErrorKey)) { return e; }
 		if (api.getAppConfig().isEnablePopUps()) {
 			for (Throwable cause = e; cause != null; cause = cause.getCause()) {
 				if (cause instanceof PinRetryException) {

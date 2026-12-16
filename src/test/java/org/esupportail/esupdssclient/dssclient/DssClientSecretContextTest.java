@@ -71,7 +71,7 @@ public class DssClientSecretContextTest {
             }
             return invocation.callRealMethod();
         }).when(uiDisplay).setDssClientPasswordRequested(any());
-        when(uiDisplay.confirmDssClientSignature(any(), any())).thenReturn(true);
+        when(uiDisplay.confirmLocalSigning()).thenReturn(true);
         OperationFactory operationFactory = mock(OperationFactory.class);
         Operation operation = mock(Operation.class);
         when(operationFactory.getOperation(any(), any(Object[].class))).thenReturn(operation);
@@ -79,6 +79,10 @@ public class DssClientSecretContextTest {
         field(StandaloneUIDisplay.class, "operationFactory").set(uiDisplay, operationFactory);
         FlowRegistry flowRegistry = mock(FlowRegistry.class);
         InternalAPI internalAPI = new InternalAPI(uiDisplay, null, flowRegistry, operationFactory, appConfig);
+        ProductAdapter productAdapter = mock(ProductAdapter.class);
+        OpenSC product = new OpenSC("test", true);
+        doReturn(List.of(product)).when(productAdapter).detectProducts();
+        internalAPI.registerProductAdapter(productAdapter);
         DssClientAssociation association = new DssClientAssociation("https://signature.example.org", "device",
                 "test-association", "wss://signature.example.org/ws");
         DssClientWebSocketService service = new DssClientWebSocketService(internalAPI, association, uiDisplay,
@@ -91,6 +95,7 @@ public class DssClientSecretContextTest {
         });
         field(DssClientWebSocketService.class, "webSocket").set(service, webSocket);
         field(DssClientWebSocketService.class, "authenticated").set(service, true);
+        field(DssClientWebSocketService.class, "localSigningNegotiated").set(service, true);
         AtomicReference<Thread> passwordThread = new AtomicReference<>();
         AtomicReference<Thread> nextRequestThread = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicBoolean nextRequest = new java.util.concurrent.atomic.AtomicBoolean();
@@ -132,6 +137,12 @@ public class DssClientSecretContextTest {
             String certificateRequest = "{\"type\":\"certificate_request\",\"sessionId\":\"session-1\","
                     + "\"correlationId\":\"certificate-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,"
                     + "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}";
+            JsonObject requestMessage = JsonParser.parseString(certificateRequest).getAsJsonObject();
+            JsonObject mode = new JsonObject();
+            mode.addProperty("inventoryId", "fixture-inventory");
+            mode.addProperty("modeId", new LocalSigningModes(internalAPI, association).id(product));
+            requestMessage.add("selectedMode", mode);
+            certificateRequest = requestMessage.toString();
             service.onText(webSocket, certificateRequest, true);
             ExecutorService signingExecutor = (ExecutorService) field(DssClientWebSocketService.class, "signingExecutor").get(service);
             signingExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
@@ -144,7 +155,7 @@ public class DssClientSecretContextTest {
             int certificateIndex = -1;
             for (int index = 0; index < messages.size(); index++) {
                 JsonObject message = messages.get(index);
-                if (message.has("phase") && "secret_requested".equals(message.get("phase").getAsString())) {
+                if (message.has("phase") && "unlocking".equals(message.get("phase").getAsString())) {
                     notifications.add(message);
                     secretIndex = index;
                     assertEquals("workflow_progress", message.get("type").getAsString());
@@ -184,7 +195,7 @@ public class DssClientSecretContextTest {
             assertSame(passwordThread.get(), nextRequestThread.get());
             int followingNotifications = 0;
             for (JsonObject message : messages) {
-                if (message.has("phase") && "secret_requested".equals(message.get("phase").getAsString())
+                if (message.has("phase") && "unlocking".equals(message.get("phase").getAsString())
                         && "session-2".equals(message.get("sessionId").getAsString())) {
                     followingNotifications++;
                     assertEquals("certificate-2", message.get("correlationId").getAsString());

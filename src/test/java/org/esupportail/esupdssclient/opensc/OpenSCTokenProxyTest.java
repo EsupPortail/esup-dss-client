@@ -23,6 +23,25 @@ import static org.mockito.Mockito.mock;
 
 public class OpenSCTokenProxyTest {
 
+    @Test
+    public void publishesRemainingAttemptsAfterSelectionWithoutRequestingPin() throws Exception {
+        org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback callback =
+                mock(org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback.class);
+        OpenSCSignatureToken keyConnection = mock(OpenSCSignatureToken.class);
+        DSSPrivateKeyEntry key = mock(DSSPrivateKeyEntry.class);
+        org.esupportail.esupdssclient.api.PinStatus state = new org.esupportail.esupdssclient.api.PinStatus(3,
+                org.esupportail.esupdssclient.api.PinStatus.State.UNKNOWN);
+        org.mockito.Mockito.when(keyConnection.readPinStatus(key)).thenReturn(state);
+        OpenSCProductAdapter.OpenSCTokenProxy proxy = new OpenSCProductAdapter.OpenSCTokenProxy(callback,
+                password -> keyConnection);
+        try {
+            proxy.getKeys();
+            new OpenSCProductAdapter().publishPinStatus(proxy, key);
+            org.mockito.Mockito.verify(callback, org.mockito.Mockito.timeout(2000)).setPinStatus(state);
+            org.mockito.Mockito.verify(callback, org.mockito.Mockito.never()).getPassword();
+        } finally { proxy.close(); }
+    }
+
 	@Test
 	public void refreshesDeviceStateBeforePinAndAfterFailedSignature() throws Exception {
 		org.esupportail.esupdssclient.api.EsupDSSClientPasswordInputCallback callback =

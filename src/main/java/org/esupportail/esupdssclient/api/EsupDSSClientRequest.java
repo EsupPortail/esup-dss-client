@@ -19,6 +19,12 @@ package org.esupportail.esupdssclient.api;
  *
  */
 public class EsupDSSClientRequest {
+    private transient boolean localSigning;
+
+    public boolean isLocalSigning() { return localSigning; }
+
+    public void setLocalSigning(boolean localSigning) { this.localSigning = localSigning; }
+
 	private transient java.util.function.BooleanSupplier cancellationRequested;
 
 	public void setCancellationRequested(java.util.function.BooleanSupplier cancellationRequested) {

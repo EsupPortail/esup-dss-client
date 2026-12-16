@@ -29,6 +29,41 @@ public class DssClientDocumentConfirmationTest {
 		DssClientAccessibilityTest.startToolkit();
 	}
 
+    @Test
+    public void reopeningSigningWindowResetsPreviousPositionAndDimensions() throws Exception {
+        AtomicReference<StandaloneUIDisplay> display = new AtomicReference<>();
+        AtomicReference<Stage> window = new AtomicReference<>();
+        onFx(() -> {
+            StandaloneUIDisplay uiDisplay = new StandaloneUIDisplay();
+            display.set(uiDisplay);
+            Field field = StandaloneUIDisplay.class.getDeclaredField("blockingStage");
+            field.setAccessible(true);
+            window.set((Stage) field.get(uiDisplay));
+            uiDisplay.startDssClientSigningSession();
+        });
+        try {
+            onFx(() -> {
+                Stage stage = window.get();
+                stage.show();
+                stage.hide();
+                stage.setX(25);
+                stage.setY(35);
+                stage.setWidth(600);
+                stage.setHeight(400);
+                stage.show();
+                javafx.geometry.Rectangle2D bounds = javafx.stage.Screen.getScreens().stream()
+                        .max(java.util.Comparator.comparingDouble(screen -> screen.getBounds().getMaxX()))
+                        .get().getVisualBounds();
+                assertEquals(bounds.getWidth() / 3, stage.getWidth(), 2);
+                assertEquals(bounds.getHeight(), stage.getHeight(), 2);
+                assertEquals(bounds.getMaxX(), stage.getX() + stage.getWidth(), 2);
+                assertEquals(bounds.getMinY(), stage.getY(), 2);
+            });
+        } finally {
+            onFx(() -> display.get().finishDssClientSigningSession());
+        }
+    }
+
 	@Test
 	public void confirmationShowsOrderedSelectableFingerprintsAndCanBeCancelled() throws Exception {
 		AtomicReference<StandaloneUIDisplay> display = new AtomicReference<>();
@@ -263,6 +298,11 @@ public class DssClientDocumentConfirmationTest {
 				try {
 					stage.getScene().getRoot().applyCss();
 					stage.getScene().getRoot().layout();
+                    javafx.geometry.Rectangle2D screenBounds = javafx.stage.Screen.getScreens().stream()
+                            .max(java.util.Comparator.comparingDouble(screen -> screen.getBounds().getMaxX()))
+                            .get().getVisualBounds();
+                    assertEquals(screenBounds.getMaxX(), stage.getX() + stage.getWidth(), 2.0);
+                    assertEquals(screenBounds.getMinY(), stage.getY(), 2.0);
 					assertNull(((javafx.scene.layout.BorderPane) certificate).getTop());
 					Label completed = (Label) stage.getScene().lookup("#signing-completed");
 					assertFalse(completed.getFont().getStyle().contains("Bold"));
@@ -420,6 +460,7 @@ public class DssClientDocumentConfirmationTest {
 			}
 		}
 	}
+
 
 	private void onFx(CheckedRunnable action) throws Exception {
 		CompletableFuture<Void> done = new CompletableFuture<>();

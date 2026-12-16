@@ -55,6 +55,10 @@ public class ConfigureKeystoreController extends AbstractUIOperationController<C
 	@Override
 	public void init(Object... params) {
 		StageHelper.getInstance().setTitle((String)params[0], "save.keystore.title");
+        if (params.length > 1 && params[1] instanceof KeystoreType) {
+            KeystoreType selectedType = (KeystoreType) params[1];
+            keystoreType.setValue(selectedType);
+        }
 	}
 	
 	@Override

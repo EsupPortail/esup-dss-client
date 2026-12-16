@@ -16,6 +16,9 @@ package org.esupportail.esupdssclient;
 import org.esupportail.esupdssclient.api.PinStatus;
 import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import eu.europa.esig.dss.token.PasswordInputCallback;
+import eu.europa.esig.dss.token.DSSPrivateKeyEntry;
+import javafx.fxml.FXMLLoader;
+import org.esupportail.esupdssclient.view.ui.LocalSigningController;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
@@ -51,6 +54,11 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import org.esupportail.esupdssclient.i18n.I18n;
+import org.esupportail.esupdssclient.api.ConfiguredKeystore;
+import org.esupportail.esupdssclient.api.EsupDSSClientAPI;
+import org.esupportail.esupdssclient.api.KeystoreType;
+import org.esupportail.esupdssclient.api.Product;
+import org.esupportail.esupdssclient.api.flow.Operation;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -72,6 +80,12 @@ public class StandaloneUIDisplay implements UIDisplay {
 	private OperationFactory operationFactory;
 	private volatile boolean dssClientSigningSessionActive;
 	private volatile DssClientSigningStep dssClientSigningStep;
+    private volatile boolean localSigningPresentation;
+    private String localSigningOrigin;
+    private javafx.scene.Node localSigningDocuments;
+    private Runnable localSigningCancel;
+    private volatile LocalSigningController localSigningController;
+    private final java.util.concurrent.atomic.AtomicLong signingWindowGeneration = new java.util.concurrent.atomic.AtomicLong();
 	
 	public StandaloneUIDisplay() {
         AccessKitWindow.install();
@@ -108,12 +122,19 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	private void display(Parent panel, boolean blockingOperation) {
+        long generation = signingWindowGeneration.get();
 		java.util.function.BooleanSupplier cancellation = dssClientCancellation.get();
+        boolean localSigningRequest = dssClientPasswordRequested.get() != null;
 		logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
 		Platform.runLater(() -> {
-			if (cancellation != null && cancellation.getAsBoolean()) {
+			if (cancellation != null && cancellation.getAsBoolean()
+                    || localSigningRequest && generation != signingWindowGeneration.get()) {
 				return;
 			}
+            if (localSigningRequest && localSigningController != null && dssClientSigningSessionActive) {
+                localSigningController.showInteraction(panel);
+                return;
+            }
 			boolean useBlockingWindow = blockingOperation || dssClientSigningSessionActive;
 			Stage stage = useBlockingWindow ? blockingStage : nonBlockingStage;
 			BorderPane container = useBlockingWindow ? blockingContainer : nonBlockingContainer;
@@ -124,6 +145,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 					((javafx.scene.layout.Region) panel).setPrefHeight(javafx.scene.layout.Region.USE_COMPUTED_SIZE);
 				}
 				configureDssClientPrimaryAction(panel);
+                if (localSigningPresentation && localSigningDocuments != null) {
+                    container.setLeft(localSigningDocuments);
+                }
 				if (panel instanceof BorderPane borderPane && "product-selection".equals(panel.getId())) {
 					borderPane.setTop(null);
 				}
@@ -151,10 +175,17 @@ public class StandaloneUIDisplay implements UIDisplay {
 		scene.getStylesheets().add(this.getClass().getResource("/styles/esupdssclient.css").toString());
 		newStage.setScene(scene);
 		configureDefaultCloseRequest(newStage, blockingStage);
+        newStage.setOnShowing(event -> {
+            if (blockingStage && dssClientSigningSessionActive) {
+                resetSigningWindowGeometry(newStage);
+            }
+        });
 		newStage.setOnShown(new EventHandler<WindowEvent>() {
 			@Override
 			public void handle(WindowEvent event) {
-				if (!(blockingStage && dssClientSigningSessionActive)) {
+				if (blockingStage && dssClientSigningSessionActive) {
+					resetSigningWindowGeometry(newStage);
+				} else {
 					StageCentering.centerOnPointerScreen(newStage);
 				}
 			}
@@ -162,13 +193,27 @@ public class StandaloneUIDisplay implements UIDisplay {
 		return newStage;
 	}
 
+    private void resetSigningWindowGeometry(Stage stage) {
+        stage.setIconified(false);
+        stage.setMaximized(false);
+        stage.setFullScreen(false);
+        StageCentering.positionOnRightmostScreenRightThird(stage);
+    }
+
 	private void configureDefaultCloseRequest(Stage stage, boolean blockingStage) {
 		stage.setOnCloseRequest((e) -> {
 			logger.info("Closing stage " + stage + " from " + Thread.currentThread().getName());
+            if (blockingStage && localSigningController != null && localSigningController.isFinalizing()) {
+                e.consume();
+                return;
+            }
 			stage.hide();
 			e.consume();
 
-			if (blockingStage && (currentBlockingOperation != null)) {
+			if (blockingStage && localSigningPresentation && localSigningCancel != null) {
+                localSigningCancel.run();
+            }
+            if (blockingStage && (currentBlockingOperation != null)) {
 				currentBlockingOperation.signalUserCancel();
 			}
 		});
@@ -203,11 +248,16 @@ public class StandaloneUIDisplay implements UIDisplay {
 	public void setDssClientDeadline(long deadlineNanos) {
 		dssClientDeadlineNanos = deadlineNanos;
 		Platform.runLater(() -> {
+            if (localSigningController != null) { localSigningController.deadline(deadlineNanos); }
 			if (dssClientTimeline != null) {
 				dssClientTimeline.stop();
 			}
 			dssClientTimeline = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
 					javafx.util.Duration.millis(200), event -> {
+                if (localSigningController != null) {
+                    localSigningController.deadline(dssClientDeadlineNanos);
+                    return;
+                }
 				if (dssClientSigningSessionActive && dssClientSigningStep != null) {
 					updateDssClientCountdown();
 					if (System.nanoTime() >= dssClientDeadlineNanos && blockingContainer.getCenter() != null) {
@@ -226,6 +276,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			if (dssClientTimeline != null) {
 				dssClientTimeline.stop();
 			}
+            if (localSigningController != null) { localSigningController.deadline(0); return; }
 			if (dssClientSigningSessionActive && dssClientSigningStep != null) {
 				blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
 			}
@@ -233,15 +284,17 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	public void startDssClientSigningSession() {
+        long generation = signingWindowGeneration.incrementAndGet();
 		dssClientSigningSessionActive = true;
 		Platform.runLater(() -> {
+            if (generation != signingWindowGeneration.get() || !dssClientSigningSessionActive) { return; }
 			dssClientCompleted = 0;
 			dssClientTotal = 0;
 			pinStatus = null;
 			dssClientPinFailure = false;
 			dssClientWaiting = false;
 			blockingStage.setResizable(true);
-			StageCentering.positionOnRightmostScreenRightThird(blockingStage);
+			resetSigningWindowGeometry(blockingStage);
 			blockingContainer.getStyleClass().add("wss-window");
 		});
 		setDssClientSigningStep(DssClientSigningStep.CONFIRMATION);
@@ -253,31 +306,71 @@ public class StandaloneUIDisplay implements UIDisplay {
 			return;
 		}
 		Platform.runLater(() -> {
+            if (localSigningController != null) { return; }
 			if (dssClientSigningSessionActive) {
 				blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
 			}
 		});
 	}
 
-	public void finishDssClientSigningSession() {
-		clearDssClientDeadline();
-		dssClientSigningSessionActive = false;
-		dssClientSigningStep = null;
-		Platform.runLater(() -> {
-			if (dssClientConfirmationLatch != null) {
-				dssClientConfirmationLatch.countDown();
-				dssClientConfirmationLatch = null;
-			}
-			if (currentBlockingOperation != null) {
-				currentBlockingOperation.signalUserCancel();
-			}
-			blockingContainer.getStyleClass().remove("wss-window");
-			blockingContainer.setTop(null);
-			blockingContainer.setCenter(null);
-			blockingStage.hide();
-			blockingStage.setResizable(true);
-		});
-	}
+    public java.util.concurrent.CompletableFuture<Void> finishDssClientSigningSession() {
+        long generation = signingWindowGeneration.incrementAndGet();
+        LocalSigningController controller = localSigningController;
+        java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
+        dssClientDeadlineNanos = 0;
+        dssClientSigningSessionActive = false;
+        dssClientSigningStep = null;
+        logger.info("WSS window close requested display={} stage={} controller={} generation={}",
+                System.identityHashCode(this), System.identityHashCode(blockingStage), System.identityHashCode(controller), generation);
+        Platform.runLater(() -> {
+            if (generation != signingWindowGeneration.get()) {
+                logger.info("WSS stale window close ignored display={} generation={}", System.identityHashCode(this), generation);
+                completion.complete(null);
+                return;
+            }
+            logger.info("WSS window close on JavaFX thread display={} stage={} visible={} generation={}",
+                    System.identityHashCode(this), System.identityHashCode(blockingStage), blockingStage.isShowing(), generation);
+            Throwable failure = null;
+            try {
+                if (dssClientTimeline != null) { dssClientTimeline.stop(); }
+                if (controller != null) { controller.cancelPending(); }
+                if (dssClientConfirmationLatch != null) { dssClientConfirmationLatch.countDown(); }
+                if (currentBlockingOperation != null) { currentBlockingOperation.signalUserCancel(); }
+            } catch (RuntimeException exception) {
+                failure = exception;
+                logger.error("WSS window cleanup failed display={} generation={}", System.identityHashCode(this), generation, exception);
+            } finally {
+                localSigningController = null;
+                dssClientConfirmationLatch = null;
+                currentBlockingOperation = null;
+                localSigningDocuments = null;
+                localSigningPresentation = false;
+                localSigningCancel = null;
+                try {
+                    blockingContainer.getStyleClass().remove("wss-window");
+                    blockingContainer.setTop(null);
+                    blockingContainer.setLeft(null);
+                    blockingContainer.setCenter(null);
+                } catch (RuntimeException exception) {
+                    if (failure == null) { failure = exception; }
+                    logger.error("WSS window content cleanup failed display={} generation={}", System.identityHashCode(this), generation, exception);
+                } finally {
+                    try {
+                        blockingStage.hide();
+                        blockingStage.setResizable(true);
+                        logger.info("WSS window closed display={} stage={} visible={} generation={}",
+                                System.identityHashCode(this), System.identityHashCode(blockingStage), blockingStage.isShowing(), generation);
+                        if (failure == null) { completion.complete(null); }
+                        else { completion.completeExceptionally(failure); }
+                    } catch (RuntimeException exception) {
+                        logger.error("WSS window hide failed display={} generation={}", System.identityHashCode(this), generation, exception);
+                        completion.completeExceptionally(exception);
+                    }
+                }
+            }
+        });
+        return completion;
+    }
 
 	private Label dssClientCountdown;
 	private int dssClientCompleted;
@@ -288,6 +381,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 
 	public void updateDssClientSignatureProgress(int completed, int total) {
 		Platform.runLater(() -> {
+            if (localSigningController != null) { localSigningController.progress(completed, total); return; }
 			dssClientCompleted = completed;
 			dssClientTotal = total;
 			refreshDssClientHeader();
@@ -295,6 +389,10 @@ public class StandaloneUIDisplay implements UIDisplay {
 	}
 
 	private void refreshDssClientHeader() {
+        if (localSigningController != null) {
+            localSigningController.updatePinStatus(pinStatus);
+            return;
+        }
 		if (dssClientSigningSessionActive && dssClientSigningStep != null) {
 			blockingContainer.setTop(createDssClientStepper(dssClientSigningStep));
 		}
@@ -370,6 +468,12 @@ public class StandaloneUIDisplay implements UIDisplay {
 			pin.setStyle("-fx-text-fill: #b42318;");
 		}
 		VBox header = new VBox(8, stepper, dssClientCountdown, completed, instruction, pin);
+        if (localSigningPresentation) {
+            header.getChildren().remove(stepper);
+            Label origin = new Label(I18n.text("signing.origin", localSigningOrigin));
+            origin.setWrapText(true);
+            header.getChildren().add(0, origin);
+        }
 		header.setPadding(new Insets(0, 14, 8, 14));
 		return header;
 	}
@@ -457,13 +561,22 @@ public class StandaloneUIDisplay implements UIDisplay {
 		
 		private String passwordPrompt;
 		private volatile String pinErrorKey;
+        private volatile PinStatus passwordPinStatus;
+        private final LocalSigningController signingView;
 		
 		public FlowPasswordCallback() {
 			this.passwordPrompt = null;
+            if (dssClientPasswordRequested.get() != null) { signingView = localSigningController; }
+            else { signingView = null; }
 		}
 		
 		@Override
 		public void setPinStatus(PinStatus status) {
+            passwordPinStatus = status;
+            if (signingView != null) {
+                Platform.runLater(() -> signingView.updatePinStatus(status));
+                return;
+            }
 			Platform.runLater(() -> {
 				pinStatus = status;
 				if (Integer.valueOf(1).equals(status.getRemaining()) || status.getState() == PinStatus.State.FINAL_TRY) {
@@ -488,10 +601,12 @@ public class StandaloneUIDisplay implements UIDisplay {
 
 		@Override
 		public boolean retryPin(PinStatus status) {
+            passwordPinStatus = status;
 			pinErrorKey = "signing.pin.incorrect";
 			if (Integer.valueOf(1).equals(status.getRemaining()) || status.getState() == PinStatus.State.FINAL_TRY) {
 				pinErrorKey = "signing.pin.incorrect.last";
 			}
+            if (signingView != null) { return true; }
 			Platform.runLater(() -> {
 				dssClientPinFailure = true;
 				refreshDssClientHeader();
@@ -506,6 +621,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 			if (passwordRequested != null) {
 				passwordRequested.run();
 			}
+            if (signingView != null) { return signingView.requestPassword(passwordPrompt, pinErrorKey, passwordPinStatus); }
 			Platform.runLater(() -> {
 				if (dssClientSigningSessionActive) {
 					dssClientSigningStep = DssClientSigningStep.SIGNATURE;
@@ -552,6 +668,10 @@ public class StandaloneUIDisplay implements UIDisplay {
 	private final class FlowMessageDisplayCallback implements MessageDisplayCallback {
 		@Override
 		public void display(Message message) {
+            if (localSigningController != null && dssClientPasswordRequested.get() != null) {
+                showDssClientWaiting("message.display.callback." + message.name().toLowerCase().replace('_', '.'));
+                return;
+            }
 			if(Message.INPUT_PINPAD.equals(message)) {
 				StandaloneUIDisplay.this.operationFactory.getOperation(
 						NonBlockingUIOperation.class, "/fxml/message-no-button.fxml",
@@ -646,7 +766,16 @@ public class StandaloneUIDisplay implements UIDisplay {
 			cancel.setCancelButton(true);
 			confirm.setDefaultButton(true);
 			cancel.setOnAction(event -> finishDssClientConfirmation(false, accepted, completed, latch));
-			confirm.setOnAction(event -> finishDssClientConfirmation(true, accepted, completed, latch));
+			confirm.setOnAction(event -> {
+                if (localSigningPresentation) {
+                    content.getChildren().remove(documentScroll);
+                    VBox summary = new VBox(8, new Label(count.getText()), documentScroll);
+                    summary.setPadding(new Insets(10));
+                    summary.setPrefWidth(390);
+                    localSigningDocuments = summary;
+                }
+                finishDssClientConfirmation(true, accepted, completed, latch);
+            });
 
 			HBox actions = new HBox(10, cancel, confirm);
 			actions.getStyleClass().add("btn-container");
@@ -678,6 +807,144 @@ public class StandaloneUIDisplay implements UIDisplay {
 			latch.countDown();
 		}
 	}
+
+    public void beginLocalSigning(List<List<DssClientDocument>> documents, String origin) {
+        long generation = signingWindowGeneration.get();
+        java.util.concurrent.CompletableFuture<Void> loaded = new java.util.concurrent.CompletableFuture<>();
+        java.util.function.BooleanSupplier cancellation = dssClientCancellation.get();
+        Platform.runLater(() -> {
+            try {
+                if (!dssClientSigningSessionActive || generation != signingWindowGeneration.get() || cancellation != null && cancellation.getAsBoolean()) {
+                    throw new CancelledOperationException();
+                }
+                FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/local-signing.fxml"), I18n.bundle());
+                Parent root = loader.load();
+                localSigningController = loader.getController();
+                localSigningController.begin(documents, origin, () -> {
+                    if (localSigningCancel != null) { localSigningCancel.run(); }
+                });
+                blockingContainer.setTop(null);
+                blockingContainer.setLeft(null);
+                blockingContainer.setCenter(root);
+                resetSigningWindowGeometry(blockingStage);
+                configureDefaultCloseRequest(blockingStage, true);
+                blockingStage.show();
+                loaded.complete(null);
+            } catch (Exception exception) { loaded.completeExceptionally(exception); }
+        });
+        try { loaded.get(); }
+        catch (InterruptedException exception) { Thread.currentThread().interrupt(); throw new CancelledOperationException(); }
+        catch (java.util.concurrent.ExecutionException exception) { throw new IllegalStateException(exception.getCause()); }
+    }
+
+    public void setLocalSigningMode(Product product) {
+        boolean combine = false;
+        if (product instanceof ConfiguredKeystore && ((ConfiguredKeystore) product).getType() == KeystoreType.PKCS12) { combine = true; }
+        boolean combineUnlockAndConsent = combine;
+        LocalSigningController controller = localSigningController;
+        Platform.runLater(() -> {
+            if (controller != null && controller == localSigningController && dssClientSigningSessionActive) {
+                controller.configureSigningMode(combineUnlockAndConsent);
+            }
+        });
+    }
+
+    @Override
+    public DSSPrivateKeyEntry selectLocalSigningKey(
+            List<DSSPrivateKeyEntry> keys) {
+        return localSigningController.selectKey(keys);
+    }
+
+    public boolean confirmLocalSigning() { return localSigningController.confirm(); }
+
+    @Override public boolean showLocalSigningError(String key) {
+        LocalSigningController controller = localSigningController;
+        if (controller == null || !dssClientSigningSessionActive || dssClientPasswordRequested.get() == null) { return false; }
+        Platform.runLater(() -> controller.showError(key));
+        return true;
+    }
+
+    public void finishLocalSigningWithOutcome(String key) {
+        dssClientSigningSessionActive = false;
+        dssClientDeadlineNanos = 0;
+        Platform.runLater(() -> {
+            if (dssClientTimeline != null) { dssClientTimeline.stop(); }
+            if (currentBlockingOperation != null) { currentBlockingOperation.signalUserCancel(); }
+            if (localSigningController != null) {
+                localSigningController.deadline(0);
+                localSigningController.outcome(key, () -> {
+                    localSigningController = null;
+                    blockingStage.hide();
+                });
+            } else { showDssClientOutcome(key); }
+        });
+    }
+
+	public void useLocalSigningPresentation(String origin) {
+        Platform.runLater(() -> {
+            localSigningOrigin = origin;
+            localSigningPresentation = true;
+            refreshDssClientHeader();
+        });
+    }
+
+    public void setLocalSigningCancel(Runnable cancel) {
+        Platform.runLater(() -> localSigningCancel = cancel);
+    }
+
+    public void showDssClientWaiting(String key) {
+        long generation = signingWindowGeneration.get();
+        LocalSigningController controller = localSigningController;
+        Platform.runLater(() -> {
+            if (!dssClientSigningSessionActive || generation != signingWindowGeneration.get() || controller != localSigningController) { return; }
+            if (localSigningController != null) { localSigningController.waiting(key); return; }
+            Label message = new Label(I18n.text(key));
+            message.setWrapText(true);
+            message.setPadding(new Insets(18));
+            blockingContainer.setCenter(message);
+            configureDefaultCloseRequest(blockingStage, true);
+            if (localSigningDocuments != null) { blockingContainer.setLeft(localSigningDocuments); }
+            blockingStage.show();
+        });
+    }
+
+    public void showDssClientOutcome(String key) {
+        long generation = signingWindowGeneration.get();
+        Platform.runLater(() -> {
+            if (generation != signingWindowGeneration.get()) { return; }
+            if (localSigningController != null) {
+                localSigningController.outcome(key, () -> {
+                    localSigningController = null;
+                    blockingStage.hide();
+                });
+                return;
+            }
+            Label message = new Label(I18n.text(key));
+            message.setWrapText(true);
+            Button close = new Button(I18n.text("button.close"));
+            close.setOnAction(event -> blockingStage.hide());
+            VBox content = new VBox(12, message, close);
+            content.setPadding(new Insets(18));
+            blockingContainer.setCenter(content);
+            blockingStage.show();
+        });
+    }
+
+    public Product addLocalPkcs12(EsupDSSClientAPI api, String origin,
+            java.util.function.BooleanSupplier active) {
+        if (!active.getAsBoolean()) { return null; }
+        startDssClientSigningSession();
+        useLocalSigningPresentation(origin);
+        setDssClientSigningStep(DssClientSigningStep.CERTIFICATE);
+        Operation<Product> operation = operationFactory.getOperation(
+                UIOperation.class, "/fxml/configure-keystore.fxml", api.getAppConfig().getApplicationName(), KeystoreType.PKCS12);
+        OperationResult<Product> result = operation.perform();
+        if (!active.getAsBoolean() || result.getStatus() != BasicOperationStatus.SUCCESS) { return null; }
+        Product product = result.getResult();
+        if (!(product instanceof ConfiguredKeystore)) { return null; }
+        return product;
+    }
+
 
 	public enum DssClientSigningStep {
 		CERTIFICATE(2, "button.next"),

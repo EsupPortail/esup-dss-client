@@ -95,7 +95,7 @@ class SignatureBatchFlow extends AbstractCoreFlow<SignatureBatchRequest, Signatu
 			if (Boolean.TRUE.equals(tokenData.get(TokenOperationResultKey.ADVANCED_CREATION))) {
 				getOperationFactory().getOperation(AdvancedCreationFeedbackOperation.class, api, tokenData).perform();
 			}
-			if (api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
+			if (!req.isLocalSigning() && api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
 				getOperationFactory().getOperation(UIOperation.class, "/fxml/message.fxml",
 						"signature.flow.finished", api.getAppConfig().getApplicationName()).perform();
 			}

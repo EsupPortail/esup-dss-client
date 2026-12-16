@@ -23,6 +23,7 @@ import org.esupportail.esupdssclient.api.ProductAdapter;
 import org.esupportail.esupdssclient.api.flow.BasicOperationStatus;
 import org.esupportail.esupdssclient.api.flow.OperationResult;
 import org.esupportail.esupdssclient.opensc.OpenSCNoKeyException;
+import org.esupportail.esupdssclient.opensc.OpenSCProductAdapter;
 import org.esupportail.esupdssclient.view.core.UIOperation;
 
 import java.util.Iterator;
@@ -40,6 +41,7 @@ import java.util.List;
  * <li>{@link ProductAdapter} (optional)</li>
  * <li>{@link CertificateFilter} (optional)</li>
  * <li>Key filter (optional): {@link String}</li>
+ * <li>Persistent local signing view (optional): {@link Boolean}</li>
  * </ol>
  *
  * @author Jean Lepropre (jean.lepropre@nowina.lu)
@@ -52,6 +54,7 @@ public class SelectPrivateKeyOperation extends AbstractCompositeOperation<DSSPri
     private ProductAdapter productAdapter;
     private CertificateFilter certificateFilter;
     private String keyFilter;
+    private boolean localSigning;
 
     public SelectPrivateKeyOperation() {
         super();
@@ -74,6 +77,7 @@ public class SelectPrivateKeyOperation extends AbstractCompositeOperation<DSSPri
             if(params.length > 5) {
                 this.keyFilter = (String) params[5];
             }
+            if (params.length > 6) { this.localSigning = (Boolean) params[6]; }
         } catch(final ClassCastException | ArrayIndexOutOfBoundsException e) {
             throw new IllegalArgumentException("Expected parameters: SignatureTokenConnection, API, Product (optional), ProductAdapter (optional), CertificateFilter (optional), key filter (optional)");
         }
@@ -105,6 +109,20 @@ public class SelectPrivateKeyOperation extends AbstractCompositeOperation<DSSPri
             }
         }
 
+        if (localSigning && !keys.isEmpty() && keyFilter == null) {
+            try {
+                DSSPrivateKeyEntry selected = display.selectLocalSigningKey(keys);
+                if (selected == null || !keys.contains(selected)) {
+                    return new OperationResult<>(BasicOperationStatus.USER_CANCEL);
+                }
+                if (productAdapter instanceof OpenSCProductAdapter) {
+                    ((OpenSCProductAdapter) productAdapter).publishPinStatus(token, selected);
+                }
+                return new OperationResult<>(selected);
+            } catch (CancelledOperationException exception) {
+                return new OperationResult<>(BasicOperationStatus.USER_CANCEL);
+            }
+        }
         if (keys.isEmpty()) {
             return new OperationResult<DSSPrivateKeyEntry>(CoreOperationStatus.NO_KEY);
         } else if (keys.size() == 1) {

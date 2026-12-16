@@ -77,6 +77,7 @@ public class DssClientSetupDialog {
 		associationList.setFitToWidth(true);
         associationList.setAccessibleText(I18n.text("associations.title"));
         associationList.setFocusTraversable(false);
+		associationList.setPrefViewportHeight(256);
 		associationList.setMaxHeight(360);
 		associationList.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
 		Button addAssociation = new Button(I18n.text("associations.add"));
@@ -103,7 +104,7 @@ public class DssClientSetupDialog {
 		HBox associationActions = new HBox(10, addAssociation, refreshAssociations);
 		associationActions.setAlignment(Pos.CENTER_LEFT);
 
-		VBox content = new VBox(14, associationList, associationActions, introduction);
+		VBox content = new VBox(14, introduction, associationList, associationActions);
 		content.setPadding(new Insets(4));
 		dialog.getDialogPane().setContent(content);
 

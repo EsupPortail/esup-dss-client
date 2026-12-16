@@ -9,3 +9,11 @@ src/installers
 
 !.run/
 !.run/*.run.xml
+
+!docs/
+!docs/local-signing-v1-client.md
+
+!docs/captures/
+!docs/captures/deverrouillage.png
+!docs/captures/certificat-pret.png
+!docs/captures/finalisation.png

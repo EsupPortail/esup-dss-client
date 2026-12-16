@@ -12,6 +12,7 @@ import eu.europa.esig.dss.token.SignatureTokenConnection;
 import org.esupportail.esupdssclient.StandaloneUIDisplay;
 import org.esupportail.esupdssclient.api.*;
 import org.esupportail.esupdssclient.api.flow.BasicOperationStatus;
+import org.esupportail.esupdssclient.flow.operation.CoreOperationStatus;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
@@ -123,7 +124,7 @@ public class DssClientWebSocketServiceTest {
 
 	@Test
 	public void parsesSingleDataToSign() {
-		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"cHJlbWllcg==\"}").getAsJsonObject();
+		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":\"cHJlbWllcg==\"}").getAsJsonObject();
 
 		List<ToBeSigned> values = DssClientWebSocketService.parseDataToSign(message);
 
@@ -134,7 +135,7 @@ public class DssClientWebSocketServiceTest {
 	@Test
 	public void parsesDataToSignListInOrder() {
 		JsonObject message = JsonParser.parseString(
-				"{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[\"cHJlbWllcg==\",\"ZGV1eGllbWU=\"]}").getAsJsonObject();
+				"{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":[\"cHJlbWllcg==\",\"ZGV1eGllbWU=\"]}").getAsJsonObject();
 
 		List<ToBeSigned> values = DssClientWebSocketService.parseDataToSign(message);
 
@@ -145,14 +146,14 @@ public class DssClientWebSocketServiceTest {
 
 	@Test(expected = IllegalArgumentException.class)
 	public void rejectsEmptyDataToSignList() {
-		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[]}").getAsJsonObject();
+		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":[]}").getAsJsonObject();
 
 		DssClientWebSocketService.parseDataToSign(message);
 	}
 
 	@Test(expected = IllegalArgumentException.class)
 	public void rejectsNonStringDataToSignItem() {
-		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[123]}").getAsJsonObject();
+		JsonObject message = JsonParser.parseString("{\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":[123]}").getAsJsonObject();
 
 		DssClientWebSocketService.parseDataToSign(message);
 	}
@@ -195,10 +196,10 @@ public class DssClientWebSocketServiceTest {
 		setField(context.service, "authenticated", false);
 		context.statuses.clear();
 
-		context.service.onText(context.webSocket, "{\"type\":\"auth", false);
+		receive(context, "{\"type\":\"auth", false);
 		assertFalse(context.statuses.contains(DssClientConnectionManager.ConnectionStatus.CONNECTED));
 
-		context.service.onText(context.webSocket, "enticated\"}", true);
+		receive(context, "enticated\"}", true);
 		awaitSigning(context.service);
 		assertTrue(context.statuses.contains(DssClientConnectionManager.ConnectionStatus.CONNECTED));
 	}
@@ -231,9 +232,9 @@ public class DssClientWebSocketServiceTest {
 			WebSocketContext context = context();
 			try {
 				context.service.handleSignRequest(JsonParser.parseString(
-						"{\"sessionId\":\"session-1\",\"correlationId\":\"invalid-documents\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\""
+						"{\"sessionId\":\"session-1\",\"correlationId\":\"invalid-documents\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":\"dW4=\""
 								+ metadata + "}").getAsJsonObject());
-				verify(context.uiDisplay, times(1)).confirmDssClientSignature(any(), any());
+				verify(context.uiDisplay, times(1)).beginLocalSigning(any(), any());
 				verify(context.api, never()).sign(any(SignatureRequest.class));
 				verify(context.api, never()).signBatch(any(SignatureBatchRequest.class));
 				assertEquals("error", lastSentMessage(context.webSocket).get("type").getAsString());
@@ -251,7 +252,7 @@ public class DssClientWebSocketServiceTest {
 				"{\"type\":\"sign_request\",\"sessionId\":\"other\",\"correlationId\":\"wrong\","
 						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
-		assertEquals("client.invalid_session", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+		assertEquals("session.invalid", lastSentMessage(context.webSocket).get("errorCode").getAsString());
 		verify(context.api, never()).sign(any(SignatureRequest.class));
 	}
 
@@ -272,7 +273,7 @@ public class DssClientWebSocketServiceTest {
 						+ "\"documents\":[[{\"name\":\"first.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}],[{\"name\":\"second.pdf\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]],\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\"}").getAsJsonObject());
 
 		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
-		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		verify(context.uiDisplay).beginLocalSigning(documents.capture(), eq("https://signature.example.org"));
 		assertEquals(2, documents.getValue().size());
 		assertEquals("first.pdf", documents.getValue().get(0).get(0).getName());
 		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
@@ -285,16 +286,16 @@ public class DssClientWebSocketServiceTest {
 		assertEquals("c2lnLXVu", response.getAsJsonArray("signatureValues").get(0).getAsString());
 		assertEquals("c2lnLWRldXg=", response.getAsJsonArray("signatureValues").get(1).getAsString());
 		org.mockito.ArgumentCaptor<CharSequence> payload = org.mockito.ArgumentCaptor.forClass(CharSequence.class);
-		verify(context.webSocket, times(3)).sendText(payload.capture(), anyBoolean());
-		JsonObject firstProgress = JsonParser.parseString(payload.getAllValues().get(0).toString()).getAsJsonObject();
-		JsonObject secondProgress = JsonParser.parseString(payload.getAllValues().get(1).toString()).getAsJsonObject();
+		verify(context.webSocket, times(4)).sendText(payload.capture(), anyBoolean());
+		JsonObject firstProgress = JsonParser.parseString(payload.getAllValues().get(1).toString()).getAsJsonObject();
+		JsonObject secondProgress = JsonParser.parseString(payload.getAllValues().get(2).toString()).getAsJsonObject();
 		assertEquals("sign_progress", firstProgress.get("type").getAsString());
 		assertEquals(1, firstProgress.get("completed").getAsInt());
 		assertEquals(2, secondProgress.get("completed").getAsInt());
 	}
 
 	@Test
-	public void scalarKeepsHistoricalApiAndResponseFormat() throws Exception {
+	public void scalarUsesSingleSignatureApiAndResponseFormat() throws Exception {
 		WebSocketContext context = context();
 		SignatureValue signature = new SignatureValue(SignatureAlgorithm.RSA_SHA256,
 				"scalar-signature".getBytes(StandardCharsets.UTF_8));
@@ -313,7 +314,7 @@ public class DssClientWebSocketServiceTest {
 		assertEquals("c2NhbGFyLXNpZ25hdHVyZQ==", response.get("signatureValue").getAsString());
 		assertFalse(response.has("signatureValues"));
 		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
-		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		verify(context.uiDisplay).beginLocalSigning(documents.capture(), eq("https://signature.example.org"));
 		assertEquals(1, documents.getValue().size());
 		assertEquals("document.pdf", documents.getValue().get(0).get(0).getName());
 		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
@@ -330,6 +331,7 @@ public class DssClientWebSocketServiceTest {
 		message.addProperty("sessionId", "session-1");
 		message.addProperty("correlationId", "container");
 		message.addProperty("dataToSign", "dW4=");
+        message.addProperty("digestAlgo", "SHA256");
 		JsonArray files = new JsonArray();
 		for (String name : List.of("convention.pdf", "annexe.pdf")) {
 			JsonObject file = new JsonObject();
@@ -347,7 +349,7 @@ public class DssClientWebSocketServiceTest {
 			verify(context.api).sign(any(SignatureRequest.class));
 			verify(context.api, never()).signBatch(any(SignatureBatchRequest.class));
 			org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
-			verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+			verify(context.uiDisplay).beginLocalSigning(documents.capture(), eq("https://signature.example.org"));
 			assertEquals(1, documents.getValue().size());
 			assertEquals(2, documents.getValue().get(0).size());
 			assertEquals("convention.pdf", documents.getValue().get(0).get(0).getName());
@@ -372,7 +374,7 @@ public class DssClientWebSocketServiceTest {
 				.getAsJsonObject());
 
 		org.mockito.ArgumentCaptor<List<List<DssClientDocument>>> documents = org.mockito.ArgumentCaptor.forClass(List.class);
-		verify(context.uiDisplay).confirmDssClientSignature(documents.capture(), eq("https://signature.example.org"));
+		verify(context.uiDisplay).beginLocalSigning(documents.capture(), eq("https://signature.example.org"));
 		assertEquals(1, documents.getValue().size());
 		assertEquals("document.pdf", documents.getValue().get(0).get(0).getName());
 		assertEquals("a".repeat(64), documents.getValue().get(0).get(0).getSha256());
@@ -382,12 +384,12 @@ public class DssClientWebSocketServiceTest {
 	public void connectionStatusRequiresServerAuthenticationAcknowledgement() throws Exception {
 		WebSocketContext context = context();
 
-		context.service.onText(context.webSocket, "{\"type\":\"association_pending\"}", true);
+		receive(context, "{\"type\":\"association_pending\"}", true);
 		awaitSigning(context.service);
 		assertEquals(DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL,
 				context.statuses.get(context.statuses.size() - 1));
 
-		context.service.onText(context.webSocket, "{\"type\":\"authenticated\"}", true);
+		receive(context, "{\"type\":\"authenticated\"}", true);
 		awaitSigning(context.service);
 		assertEquals(DssClientConnectionManager.ConnectionStatus.CONNECTED,
 				context.statuses.get(context.statuses.size() - 1));
@@ -398,7 +400,7 @@ public class DssClientWebSocketServiceTest {
 		WebSocketContext context = context();
 		setField(context.service, "authenticated", false);
 
-		context.service.onText(context.webSocket,
+		receive(context,
 				"{\"type\":\"sign_request\",\"correlationId\":\"unauthenticated\","
 						+ "\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]],\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\"}", true);
 		awaitSigning(context.service);
@@ -415,8 +417,8 @@ public class DssClientWebSocketServiceTest {
 		WebSocketContext first = context(coordinator, "first");
 		WebSocketContext second = contextWithoutSession(coordinator, "second");
 
-		second.service.onText(second.webSocket,
-				"{\"type\":\"certificate_request\",\"sessionId\":\"session-2\",\"correlationId\":\"busy\"}", true);
+		receive(second,
+				"{\"type\":\"certificate_request\",\"sessionId\":\"session-2\",\"correlationId\":\"busy\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000}", true);
 		awaitSigning(second.service);
 
 		JsonObject response = lastSentMessage(second.webSocket);
@@ -429,7 +431,7 @@ public class DssClientWebSocketServiceTest {
 	@Test
 	public void batchErrorReturnsFailedIndex() throws Exception {
 		WebSocketContext context = context(new DssClientSigningCoordinator(), "device-id", "[[{\"name\":\"first.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}],[{\"name\":\"second.pdf\",\"sha256\":\"" + "b".repeat(64) + "\"}]]");
-		Execution<SignatureBatchResponse> failure = new Execution<>(BasicOperationStatus.USER_CANCEL);
+		Execution<SignatureBatchResponse> failure = new Execution<>(CoreOperationStatus.NO_KEY);
 		failure.setFailedIndex(1);
 		when(context.api.signBatch(any(SignatureBatchRequest.class))).thenReturn(failure);
 
@@ -446,7 +448,7 @@ public class DssClientWebSocketServiceTest {
 	public void rejectsChangedDocumentsWithoutSigning() throws Exception {
 		WebSocketContext context = context();
 		try {
-			context.service.handleSignRequest(JsonParser.parseString("{\"sessionId\":\"session-1\",\"correlationId\":\"changed\",\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"changed.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}").getAsJsonObject());
+			context.service.handleSignRequest(JsonParser.parseString("{\"sessionId\":\"session-1\",\"correlationId\":\"changed\",\"digestAlgo\":\"SHA256\",\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"changed.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}").getAsJsonObject());
 			assertEquals("error", lastSentMessage(context.webSocket).get("type").getAsString());
 			verify(context.api, never()).sign(any(SignatureRequest.class));
 		} finally {
@@ -455,14 +457,15 @@ public class DssClientWebSocketServiceTest {
 	}
 
 	@Test
-	public void reviewPrecedesCertificateAndDoesNotResetDeadline() throws Exception {
+	public void persistentViewPrecedesCertificateAndConsentFollowsSelection() throws Exception {
 		WebSocketContext context = context();
 		try {
 			org.mockito.InOrder order = inOrder(context.uiDisplay);
 			order.verify(context.uiDisplay).startDssClientSigningSession();
 			order.verify(context.uiDisplay).setDssClientDeadline(anyLong());
-			order.verify(context.uiDisplay).confirmDssClientSignature(any(), any());
+			order.verify(context.uiDisplay).beginLocalSigning(any(), any());
 			order.verify(context.uiDisplay).setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
+            order.verify(context.uiDisplay).confirmLocalSigning();
 			verify(context.uiDisplay, times(1)).setDssClientDeadline(anyLong());
 		} finally {
 			context.service.stop();
@@ -470,26 +473,26 @@ public class DssClientWebSocketServiceTest {
 	}
 
 	@Test
-	public void cancelledReviewNeverOpensCertificateSelection() throws Exception {
-		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device-id");
-		try {
-			when(context.uiDisplay.confirmDssClientSignature(any(), any())).thenReturn(false);
-			sendCertificateRequest(context);
-			verify(context.api, never()).getCertificate(any());
-			assertEquals("user_cancel", lastSentMessage(context.webSocket).get("type").getAsString());
-		} finally {
-			context.service.stop();
-		}
-	}
+	public void cancelledConsentNeverSendsCertificateToServer() throws Exception {
+        WebSocketContext context = context();
+        try {
+            receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+            awaitSigning(context.service);
+            when(context.uiDisplay.confirmLocalSigning()).thenReturn(false);
+            sendCertificateRequest(context);
+            verify(context.api).getCertificate(any());
+            assertEquals("user_cancel", lastSentMessage(context.webSocket).get("type").getAsString());
+        } finally { context.service.stop(); }
+    }
 
 	@Test
 	public void cancellationReleasesSessionAndAllowsRetry() throws Exception {
 		WebSocketContext context = context();
 		try {
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"other\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"other\"}", true);
 		awaitSigning(context.service);
 			verify(context.uiDisplay, never()).finishDssClientSigningSession();
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
 		awaitSigning(context.service);
 			verify(context.uiDisplay).finishDssClientSigningSession();
 			sendCertificateRequest(context);
@@ -520,7 +523,8 @@ public class DssClientWebSocketServiceTest {
 	}
 
 	private void sendCertificateRequest(WebSocketContext context) throws Exception {
-		context.service.onText(context.webSocket, "{\"type\":\"certificate_request\",\"sessionId\":\"session-1\",\"correlationId\":\"certificate-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}", true);
+        int number = context.certificateRequests.incrementAndGet();
+		receive(context, "{\"type\":\"certificate_request\",\"sessionId\":\"session-" + number + "\",\"correlationId\":\"certificate-" + number + "\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}", true);
 		awaitSigning(context.service);
 	}
 
@@ -530,27 +534,28 @@ public class DssClientWebSocketServiceTest {
 		java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
 		java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
 		try {
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+            awaitSigning(context.service);
 			clearInvocations(context.webSocket, context.api, context.uiDisplay);
-			when(context.uiDisplay.confirmDssClientSignature(any(), any())).thenAnswer(invocation -> {
+			doAnswer(invocation -> {
 				entered.countDown();
 				released.await(5, java.util.concurrent.TimeUnit.SECONDS);
-				return true;
-			});
+				return null;
+			}).when(context.uiDisplay).beginLocalSigning(any(), any());
 			CompletableFuture<Void> request = CompletableFuture.runAsync(() -> {
 				try { sendCertificateRequest(context); } catch (Exception error) { throw new RuntimeException(error); }
 			});
 			assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-2\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-2\"}", true);
 			verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
 			released.countDown();
 			request.get(5, java.util.concurrent.TimeUnit.SECONDS);
 			verify(context.api, never()).getCertificate(any());
-			when(context.uiDisplay.confirmDssClientSignature(any(), any())).thenReturn(true);
+			when(context.uiDisplay.confirmLocalSigning()).thenReturn(true);
 			sendCertificateRequest(context);
 			clearInvocations(context.uiDisplay);
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"old-session\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"old-session\"}", true);
 			verify(context.uiDisplay, never()).finishDssClientSigningSession();
 			assertEquals("certificate_response", lastSentMessage(context.webSocket).get("type").getAsString());
 		} finally {
@@ -570,9 +575,9 @@ public class DssClientWebSocketServiceTest {
 			return new Execution<>(new SignatureResponse(new SignatureValue(SignatureAlgorithm.RSA_SHA256, new byte[]{1}), null, null));
 		});
 		try {
-			context.service.onText(context.webSocket, "{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"sign-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}", true);
+			receive(context, "{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"sign-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}", true);
 			assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
-			context.service.onText(context.webSocket, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+			receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
 			released.countDown();
 			awaitSigning(context.service);
 			verify(context.webSocket, never()).sendText(contains("sign_response"), anyBoolean());
@@ -605,7 +610,7 @@ public class DssClientWebSocketServiceTest {
 		WebSocketContext context = context();
 		Execution<GetCertificateResponse> execution = context.api.getCertificate(new GetCertificateRequest());
 		String cancellation = "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}";
-		context.service.onText(context.webSocket, cancellation, true);
+		receive(context, cancellation, true);
 		awaitSigning(context.service);
 		clearInvocations(context.webSocket, context.uiDisplay);
 		java.util.concurrent.atomic.AtomicReference<Runnable> listener = new java.util.concurrent.atomic.AtomicReference<>();
@@ -619,16 +624,16 @@ public class DssClientWebSocketServiceTest {
 			assertTrue(passwordRequested != null);
 			savedListener.set(passwordRequested);
 			if (cancelDuringSelection) {
-				context.service.onText(context.webSocket, cancellation, true);
+				receive(context, cancellation.replace("session-1", "session-2"), true);
 			}
 			passwordRequested.run();
 			passwordRequested.run();
 			if (!cancelDuringSelection) {
 				JsonObject progress = lastSentMessage(context.webSocket);
 				assertEquals("workflow_progress", progress.get("type").getAsString());
-				assertEquals("secret_requested", progress.get("phase").getAsString());
-				assertEquals("session-1", progress.get("sessionId").getAsString());
-				assertEquals("certificate-1", progress.get("correlationId").getAsString());
+				assertEquals("unlocking", progress.get("phase").getAsString());
+				assertEquals("session-2", progress.get("sessionId").getAsString());
+				assertEquals("certificate-2", progress.get("correlationId").getAsString());
 			}
 			return execution;
 		});
@@ -641,7 +646,7 @@ public class DssClientWebSocketServiceTest {
 			verify(context.webSocket, atLeastOnce()).sendText(payload.capture(), anyBoolean());
 			long notifications = payload.getAllValues().stream()
 					.map(value -> JsonParser.parseString(value.toString()).getAsJsonObject())
-					.filter(message -> message.has("phase") && "secret_requested".equals(message.get("phase").getAsString()))
+					.filter(message -> message.has("phase") && "unlocking".equals(message.get("phase").getAsString()))
 					.count();
 			if (cancelDuringSelection) {
 				assertEquals(0, notifications);
@@ -661,7 +666,7 @@ public class DssClientWebSocketServiceTest {
 				mock(SignatureTokenConnection.class);
 		when(context.api.getTokenConnection(any(TokenId.class))).thenReturn(signatureTokenConnection);
 		try {
-			context.service.onText(context.webSocket,
+			receive(context,
 					"{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
 			awaitSigning(context.service);
 			verify(signatureTokenConnection).close();
@@ -675,13 +680,13 @@ public class DssClientWebSocketServiceTest {
 		WebSocketContext context = context();
 		Execution<GetCertificateResponse> execution = context.api.getCertificate(new GetCertificateRequest());
 		String cancellation = "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}";
-		context.service.onText(context.webSocket, cancellation, true);
+		receive(context, cancellation, true);
 		awaitSigning(context.service);
 		SignatureTokenConnection signatureTokenConnection =
 				mock(SignatureTokenConnection.class);
 		when(context.api.getTokenConnection(any(TokenId.class))).thenReturn(signatureTokenConnection);
 		when(context.api.getCertificate(any(GetCertificateRequest.class))).thenAnswer(invocation -> {
-			context.service.onText(context.webSocket, cancellation, true);
+			receive(context, cancellation.replace("session-1", "session-2"), true);
 			return execution;
 		});
 		try {
@@ -702,6 +707,318 @@ public class DssClientWebSocketServiceTest {
 		verify(signatureTokenConnection, org.mockito.Mockito.timeout(5000)).close();
 	}
 
+    @Test
+    public void negotiatesExtensionOnlyInAuthenticatedWindow() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            receive(context, "{\"type\":\"authenticated\"}", true);
+            receive(context, "{\"type\":\"protocol_capabilities_request\",\"correlationId\":\"neg\",\"supportedExtensions\":[\"local-signing-v1\"]}", true);
+            assertEquals("local-signing-v1", lastSentMessage(context.webSocket).getAsJsonArray("extensions").get(0).getAsString());
+            when(context.api.detectProducts()).thenReturn(List.of(new OpenSC("1", true)));
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"modes\"}", true);
+            awaitSigning(context.service);
+            JsonObject inventory = lastSentMessage(context.webSocket);
+            assertEquals("local_modes_response", inventory.get("type").getAsString());
+            assertEquals("OPENSC", inventory.getAsJsonArray("modes").get(0).getAsJsonObject().get("kind").getAsString());
+            verify(context.uiDisplay, never()).startDssClientSigningSession();
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void rejectsExtensionCommandsWithoutNegotiation() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            setField(context.service, "localSigningNegotiated", false);
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"m\"}", true);
+            assertEquals("protocol.unsupported", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.api, never()).detectProducts();
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void negotiatedModeIsImposedAndUnknownModeNeverFallsBack() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            when(context.api.detectProducts()).thenReturn(List.of(new OpenSC("1", true)));
+            String request = "{\"type\":\"certificate_request\",\"sessionId\":\"s\",\"correlationId\":\"c\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"selectedMode\":{\"inventoryId\":\"old\",\"modeId\":\"unknown\"},\"documents\":[[{\"name\":\"doc\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}";
+            receive(context, request, true);
+            awaitSigning(context.service);
+            assertEquals("mode.unknown", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.api, never()).getCertificate(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void retainsWindowUntilServerResultButClosesTokenImmediatelyAndDeduplicates() throws Exception {
+        WebSocketContext context = context();
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            Field sessionField = DssClientWebSocketService.class.getDeclaredField("activeSession");
+            sessionField.setAccessible(true);
+            Object session = sessionField.get(context.service);
+            SignatureTokenConnection token = mock(SignatureTokenConnection.class);
+            when(context.api.getTokenConnection(any())).thenReturn(token);
+            SignatureValue value = new SignatureValue();
+            value.setValue(new byte[] {1});
+            SignatureResponse signature = new SignatureResponse(value, null, null);
+            when(context.api.sign(any())).thenReturn(new Execution<>(signature));
+            String request = "{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"sign-new\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}";
+            receive(context, request, true);
+            awaitSigning(context.service);
+            assertEquals("sign_response", lastSentMessage(context.webSocket).get("type").getAsString());
+            verify(token).close();
+            verify(context.uiDisplay, never()).finishDssClientSigningSession();
+            receive(context, request, true);
+            verify(context.api, times(1)).sign(any());
+            String result = "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"r\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0]}";
+            receive(context, result, true);
+            awaitSigning(context.service);
+            assertEquals("session_result_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+            verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
+            receive(context, result, true);
+            verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
+            assertEquals("session_result_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void replayConflictDoesNotCancelOriginalSession() throws Exception {
+        WebSocketContext context = context();
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            when(context.api.detectProducts()).thenReturn(List.of());
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"same\"}", true);
+            awaitSigning(context.service);
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"same\",\"extra\":1}", true);
+            assertEquals("command.replay_conflict", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.uiDisplay, never()).finishDssClientSigningSession();
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void selectedModeSurvivesInventoryChangesAndIsPassedToCertificateFlow() throws Exception {
+        WebSocketContext context = context();
+        try {
+            receive(context, "{\"type\":\"cancel_session\",\"sessionId\":\"session-1\"}", true);
+            awaitSigning(context.service);
+            setField(context.service, "localSigningNegotiated", true);
+            OpenSC product = new OpenSC("1", true);
+            when(context.api.detectProducts()).thenReturn(List.of(product));
+            String id = new LocalSigningModes(context.api, new DssClientAssociation("https://signature.example.org", "device-id", "secret", "wss://signature.example.org/ws")).id(product);
+            String request = "{\"type\":\"certificate_request\",\"sessionId\":\"new-session\",\"correlationId\":\"new-certificate\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"selectedMode\":{\"inventoryId\":\"old-inventory\",\"modeId\":\"" + id + "\"},\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}";
+            receive(context, request, true);
+            awaitSigning(context.service);
+            org.mockito.ArgumentCaptor<GetCertificateRequest> capture = org.mockito.ArgumentCaptor.forClass(GetCertificateRequest.class);
+            verify(context.api).getCertificate(capture.capture());
+            assertSame(product, capture.getValue().getSelectedProduct());
+            assertTrue(capture.getValue().isLocalSigning());
+            assertEquals("certificate_response", lastSentMessage(context.webSocket).get("type").getAsString());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void disconnectedFinalizationAcceptsLateResultWithoutResumingSigning() throws Exception {
+        WebSocketContext context = context();
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            Field field = DssClientWebSocketService.class.getDeclaredField("activeSession");
+            field.setAccessible(true);
+            Object session = field.get(context.service);
+            setField(session, "awaitingResult", true);
+            setField(session, "signatureCount", 1);
+            context.service.onClose(context.webSocket, 1006, "lost");
+            awaitSigning(context.service);
+            verify(context.uiDisplay).finishLocalSigningWithOutcome("signing.local.unknown");
+            setField(context.service, "webSocket", context.webSocket);
+            setField(context.service, "authenticated", true);
+            setField(context.service, "localSigningNegotiated", true);
+            receive(context, "{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"late-sign\"}", true);
+            assertEquals("session.invalid", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            receive(context, "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"late-result\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0]}", true);
+            assertEquals("session_result_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+            verify(context.api, never()).sign(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void pkcs12CancellationHasOwnAcknowledgementAndDoesNotDeleteAnything() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            String cancel = "{\"type\":\"local_pkcs12_add_cancel\",\"correlationId\":\"cancel\",\"targetCorrelationId\":\"finished-or-unknown\"}";
+            receive(context, cancel, true);
+            receive(context, cancel, true);
+            assertEquals("local_pkcs12_add_cancel_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+            verify(context.api, never()).matchingProductAdapters(any());
+            verify(context.uiDisplay, never()).addLocalPkcs12(any(), any(), any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void fragmentedUnicodeMessageEnforcesByteLimitAndRejectsDuplicateProperties() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            receive(context, "{\"type\":\"local_modes_request\",\"type\":\"sign_request\"}", true);
+            verify(context.api, never()).sign(any());
+            String fragment = "é".repeat(600000);
+            receive(context, fragment, false);
+            receive(context, fragment, false);
+            verify(context.webSocket).sendClose(1009, "message too large");
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void pkcs12AddPersistsOnceAndCanBeDiscoveredWithoutPath() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            ConfiguredKeystore product = new ConfiguredKeystore();
+            product.setType(KeystoreType.PKCS12);
+            product.setUrl("file:/private/user/new.p12");
+            product.setToBeSaved(true);
+            org.esupportail.esupdssclient.keystore.KeystoreProductAdapter adapter = mock(org.esupportail.esupdssclient.keystore.KeystoreProductAdapter.class);
+            when(context.uiDisplay.addLocalPkcs12(any(), any(), any())).thenReturn(product);
+            when(context.api.matchingProductAdapters(product)).thenReturn(List.of(new Match(adapter, product)));
+            String request = "{\"type\":\"local_pkcs12_add_request\",\"correlationId\":\"add\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000}";
+            receive(context, request, true);
+            awaitSigning(context.service);
+            assertEquals("local_pkcs12_add_response", lastSentMessage(context.webSocket).get("type").getAsString());
+            assertFalse(lastSentMessage(context.webSocket).toString().contains("private"));
+            assertFalse(product.isToBeSaved());
+            receive(context, request, true);
+            verify(adapter, times(1)).saveKeystore(product);
+            verify(context.uiDisplay, times(1)).addLocalPkcs12(any(), any(), any());
+            verify(context.api, never()).sign(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void cancelledPkcs12AddNeverPersistsLateLocalResult() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+        try {
+            setField(context.service, "localSigningNegotiated", true);
+            ConfiguredKeystore product = new ConfiguredKeystore();
+            product.setType(KeystoreType.PKCS12);
+            when(context.uiDisplay.addLocalPkcs12(any(), any(), any())).thenAnswer(invocation -> {
+                started.countDown();
+                assertTrue(released.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                return product;
+            });
+            receive(context, "{\"type\":\"local_pkcs12_add_request\",\"correlationId\":\"add\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000}", true);
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            receive(context, "{\"type\":\"local_pkcs12_add_cancel\",\"correlationId\":\"cancel\",\"targetCorrelationId\":\"add\"}", true);
+            released.countDown();
+            awaitSigning(context.service);
+            verify(context.api, never()).matchingProductAdapters(any());
+            assertEquals("local_pkcs12_add_cancel_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+        } finally { released.countDown(); context.service.stop(); }
+    }
+
+    @Test
+    public void lateResultDoesNotCloseWindowOwnedByAnotherAssociation() throws Exception {
+        DssClientSigningCoordinator coordinator = new DssClientSigningCoordinator();
+        WebSocketContext first = context(coordinator, "first");
+        WebSocketContext second = null;
+        try {
+            setField(first.service, "localSigningNegotiated", true);
+            Field field = DssClientWebSocketService.class.getDeclaredField("activeSession");
+            field.setAccessible(true);
+            Object session = field.get(first.service);
+            setField(session, "awaitingResult", true);
+            setField(session, "signatureCount", 1);
+            first.service.onClose(first.webSocket, 1006, "lost");
+            awaitSigning(first.service);
+            second = context(coordinator, "second");
+            setField(first.service, "webSocket", first.webSocket);
+            setField(first.service, "authenticated", true);
+            setField(first.service, "localSigningNegotiated", true);
+            first.service.onText(first.webSocket, "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"late\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0]}", true);
+            assertEquals("session_result_ack", lastSentMessage(first.webSocket).get("type").getAsString());
+            verify(first.uiDisplay, never()).finishDssClientSigningSession();
+        } finally {
+            first.service.stop();
+            if (second != null) { second.service.stop(); }
+        }
+    }
+
+    @Test
+    public void serializesTextSendsUntilPreviousSendCompletes() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            CompletableFuture<WebSocket> pending = new CompletableFuture<>();
+            when(context.webSocket.sendText(any(), anyBoolean())).thenReturn(pending)
+                    .thenReturn(CompletableFuture.completedFuture(context.webSocket));
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"a\"}", true);
+            receive(context, "{\"type\":\"local_modes_request\",\"correlationId\":\"b\"}", true);
+            awaitSigning(context.service);
+            verify(context.webSocket, times(1)).sendText(any(), anyBoolean());
+            pending.complete(context.webSocket);
+            verify(context.webSocket, times(2)).sendText(any(), anyBoolean());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void signingRequiresNegotiatedContractAndNeverOpensHistoricalFlow() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            setField(context.service, "localSigningNegotiated", false);
+            for (String type : List.of("certificate_request", "sign_request")) {
+                context.service.onText(context.webSocket, "{\"type\":\"" + type + "\",\"sessionId\":\"s\",\"correlationId\":\"" + type + "\"}", true);
+                assertEquals("protocol.unsupported", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            }
+            verify(context.uiDisplay, never()).startDssClientSigningSession();
+            verify(context.api, never()).getCertificate(any());
+            verify(context.api, never()).sign(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void certificateRequestRequiresWebSelectedMode() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            context.service.onText(context.webSocket, "{\"type\":\"certificate_request\",\"sessionId\":\"s\",\"correlationId\":\"c\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000}", true);
+            assertEquals("protocol.invalid", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.uiDisplay, never()).startDssClientSigningSession();
+            verify(context.api, never()).getCertificate(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test public void associationOwnershipIsRetainedUntilJavaFxCloseCompletesAfterAck() throws Exception {
+        DssClientSigningCoordinator coordinator = new DssClientSigningCoordinator();
+        WebSocketContext first = context(coordinator, "first");
+        WebSocketContext second = contextWithoutSession(coordinator, "second");
+        CompletableFuture<Void> windowClosed = new CompletableFuture<>();
+        try {
+            when(first.uiDisplay.finishDssClientSigningSession()).thenReturn(windowClosed);
+            Field active = DssClientWebSocketService.class.getDeclaredField("activeSession");
+            active.setAccessible(true);
+            Object session = active.get(first.service);
+            setField(session, "awaitingResult", true);
+            setField(session, "signatureCount", 2);
+            first.service.onText(first.webSocket, "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"result\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0,1]}", true);
+            assertEquals("session_result_ack", lastSentMessage(first.webSocket).get("type").getAsString());
+            awaitSigning(first.service);
+            assertFalse(coordinator.acquire(second.service));
+            first.service.onClose(first.webSocket, 1006, "disconnect while closing window");
+            assertFalse(coordinator.acquire(second.service));
+            windowClosed.complete(null);
+            assertTrue(coordinator.acquire(second.service));
+            coordinator.release(second.service);
+            setField(first.service, "webSocket", first.webSocket);
+            setField(first.service, "authenticated", true);
+            setField(first.service, "localSigningNegotiated", true);
+            first.service.onText(first.webSocket, "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"result\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0,1]}", true);
+            verify(first.uiDisplay, times(1)).finishDssClientSigningSession();
+        } finally {
+            windowClosed.complete(null);
+            first.service.stop();
+            second.service.stop();
+        }
+    }
+
 	private WebSocketContext context() throws Exception {
 		return context(new DssClientSigningCoordinator(), "device-id");
 	}
@@ -721,7 +1038,7 @@ public class DssClientWebSocketServiceTest {
 		certificate.setCertificateChain(new CertificateToken[0]);
 		certificate.setEncryptionAlgorithm(EncryptionAlgorithm.RSA);
 		when(context.api.getCertificate(any(GetCertificateRequest.class))).thenReturn(new Execution<>(certificate));
-		context.service.onText(context.webSocket,
+		receive(context,
 				"{\"type\":\"certificate_request\",\"sessionId\":\"session-1\",\"correlationId\":\"certificate-1\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"documents\":" + documents + "}", true);
 		awaitSigning(context.service);
 		org.mockito.ArgumentCaptor<GetCertificateRequest> request =
@@ -735,7 +1052,7 @@ public class DssClientWebSocketServiceTest {
 	private WebSocketContext contextWithoutSession(DssClientSigningCoordinator coordinator, String deviceId) throws Exception {
 		EsupDSSClientAPI api = mock(EsupDSSClientAPI.class);
 		StandaloneUIDisplay uiDisplay = mock(StandaloneUIDisplay.class);
-		when(uiDisplay.confirmDssClientSignature(any(), any())).thenReturn(true);
+		when(uiDisplay.confirmLocalSigning()).thenReturn(true);
 		DssClientAssociation association = new DssClientAssociation("https://signature.example.org", deviceId,
 				"secret", "wss://signature.example.org/ws");
 		List<DssClientConnectionManager.ConnectionStatus> statuses = new ArrayList<>();
@@ -747,8 +1064,26 @@ public class DssClientWebSocketServiceTest {
 				.thenReturn(CompletableFuture.completedFuture(webSocket));
 		setField(service, "webSocket", webSocket);
 		setField(service, "authenticated", true);
-		return new WebSocketContext(service, api, uiDisplay, webSocket, statuses);
+        setField(service, "localSigningNegotiated", true);
+        OpenSC product = new OpenSC("test", true);
+        when(api.detectProducts()).thenReturn(List.of(product));
+        String modeId = new LocalSigningModes(api, association).id(product);
+		return new WebSocketContext(service, api, uiDisplay, webSocket, statuses, modeId,
+                new java.util.concurrent.atomic.AtomicInteger(1));
 	}
+
+    /** Supplies the mode selection used by the default signing fixture. */
+    private void receive(WebSocketContext context, CharSequence payload, boolean last) {
+        String text = payload.toString();
+        if (last && text.contains("\"type\":\"certificate_request\"") && !text.contains("\"selectedMode\"")) {
+            JsonObject message = JsonParser.parseString(text).getAsJsonObject();
+            JsonObject mode = new JsonObject();
+            mode.addProperty("inventoryId", "fixture-inventory");
+            mode.addProperty("modeId", context.modeId);
+            message.add("selectedMode", mode);
+            context.service.onText(context.webSocket, message.toString(), true);
+        } else { context.service.onText(context.webSocket, payload, last); }
+    }
 
 	private JsonObject lastSentMessage(WebSocket webSocket) {
 		org.mockito.ArgumentCaptor<CharSequence> payload = org.mockito.ArgumentCaptor.forClass(CharSequence.class);
@@ -764,5 +1099,6 @@ public class DssClientWebSocketServiceTest {
 
 	private record WebSocketContext(DssClientWebSocketService service, EsupDSSClientAPI api,
 			StandaloneUIDisplay uiDisplay,
-			WebSocket webSocket, List<DssClientConnectionManager.ConnectionStatus> statuses) {}
+			WebSocket webSocket, List<DssClientConnectionManager.ConnectionStatus> statuses, String modeId,
+            java.util.concurrent.atomic.AtomicInteger certificateRequests) {}
 }

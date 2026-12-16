@@ -72,6 +72,7 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
 
     @FXML
     private ListView<DSSPrivateKeyEntry> listView;
+    private boolean inline;
 
     @Override
     public void initialize(final URL location, final ResourceBundle resources) {
@@ -97,7 +98,7 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
                     org.esupportail.esupdssclient.i18n.I18n.locale());
             return DSSASN1Utils.getSubjectCommonName(token) + "\n"
                     + MessageFormat.format(resources.getString("key.selection.issuer.usage"),
-                            DSSASN1Utils.get(token.getIssuerX500Principal()).get("2.5.4.3"), createKeyUsageString(token, resources)) + "\n"
+                            issuerDescription(token), createKeyUsageString(token, resources)) + "\n"
                     + MessageFormat.format(resources.getString("key.selection.validity"), format.format(token.getNotBefore()), format.format(token.getNotAfter()));
         });
         this.listView.setCellFactory(param -> {
@@ -115,7 +116,7 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
 
                         final Label lEmitter = new Label();
                         lEmitter.setText(MessageFormat.format(resources.getString("key.selection.issuer.usage"),
-                                DSSASN1Utils.get(certificateToken.getIssuerX500Principal()).get("2.5.4.3"),
+                                issuerDescription(certificateToken),
                                 KeySelectionController.this.createKeyUsageString(certificateToken, resources)));
                         final Label lValidity = new Label();
                         final java.text.DateFormat format = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG, org.esupportail.esupdssclient.i18n.I18n.locale());
@@ -149,6 +150,16 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
                         });
 
                         final VBox vBox = new VBox(lSubject, lEmitter, lValidity, link);
+                        if (inline) {
+                            setPrefWidth(0);
+                            vBox.prefWidthProperty().bind(listView.widthProperty().subtract(85));
+                            vBox.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+                            for (Label label : List.of(lSubject, lEmitter, lValidity)) {
+                                label.setWrapText(true);
+                                label.setMinWidth(0);
+                                label.setMaxWidth(Double.MAX_VALUE);
+                            }
+                        }
 
                         VBox vBoxLeft;
                         try {
@@ -254,6 +265,52 @@ public class KeySelectionController extends AbstractUIOperationController<DSSPri
             builder.append(resources.getString("keyUsage.decipherOnly") + "\n");
         }
         return builder.toString();
+    }
+
+    private String issuerDescription(CertificateToken token) {
+        if (inline) { return token.getIssuerX500Principal().getName(); }
+        return DSSASN1Utils.get(token.getIssuerX500Principal()).get("2.5.4.3");
+    }
+
+    public void selectInline(java.util.function.Consumer<DSSPrivateKeyEntry> selection) {
+        inline = true;
+        this.listView.refresh();
+        this.listView.getSelectionModel().selectedItemProperty().addListener(new javafx.beans.value.ChangeListener<DSSPrivateKeyEntry>() {
+            @Override
+            public void changed(javafx.beans.value.ObservableValue<? extends DSSPrivateKeyEntry> observable,
+                    DSSPrivateKeyEntry previous, DSSPrivateKeyEntry key) {
+                if (key != null) {
+                    listView.getSelectionModel().selectedItemProperty().removeListener(this);
+                    selection.accept(key);
+                }
+            }
+        });
+        if (this.listView.getItems().size() == 1) { this.listView.getSelectionModel().selectFirst(); }
+    }
+
+    public void retainInline(DSSPrivateKeyEntry key) {
+        // Retain public certificate information, never a software private key in the view.
+        this.listView.getItems().setAll(new PublicCertificateEntry(key.getCertificate(), key.getCertificateChain()));
+        this.listView.setMouseTransparent(true);
+        this.listView.setFocusTraversable(false);
+        this.listView.setMinHeight(190);
+        this.listView.setPrefHeight(190);
+        this.listView.setMaxHeight(190);
+    }
+
+    private static final class PublicCertificateEntry implements DSSPrivateKeyEntry {
+        private final CertificateToken certificateToken;
+        private final CertificateToken[] certificateChain;
+
+        private PublicCertificateEntry(CertificateToken certificateToken, CertificateToken[] certificateChain) {
+            this.certificateToken = certificateToken;
+            this.certificateChain = certificateChain;
+        }
+        @Override public CertificateToken getCertificate() { return certificateToken; }
+        @Override public CertificateToken[] getCertificateChain() { return certificateChain; }
+        @Override public eu.europa.esig.dss.enumerations.EncryptionAlgorithm getEncryptionAlgorithm() {
+            return eu.europa.esig.dss.enumerations.EncryptionAlgorithm.forName(certificateToken.getPublicKey().getAlgorithm());
+        }
     }
 
     @Override

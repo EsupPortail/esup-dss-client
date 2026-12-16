@@ -44,7 +44,10 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     	SignatureTokenConnection token = null;
         boolean certificateSelected = false;
     	try {
-    		Product defaultProduct = api.getAppConfig().getDefaultProduct();
+            Product defaultProduct = req.getSelectedProduct();
+            if (defaultProduct == null) {
+                defaultProduct = api.getAppConfig().getDefaultProduct();
+            }
     		while (true) {
     			final Product selectedProduct;
     			if(defaultProduct != null) {
@@ -86,7 +89,7 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     							final Product product = (Product) map.get(TokenOperationResultKey.SELECTED_PRODUCT);
     							final ProductAdapter productAdapter = (ProductAdapter) map.get(TokenOperationResultKey.SELECTED_PRODUCT_ADAPTER);
     							final OperationResult<DSSPrivateKeyEntry> selectPrivateKeyOperationResult = this.getOperationFactory()
-    									.getOperation(SelectPrivateKeyOperation.class, token, api, product, productAdapter, req.getCertificateFilter()).perform();
+                                    .getOperation(SelectPrivateKeyOperation.class, token, api, product, productAdapter, req.getCertificateFilter(), null, req.isLocalSigning()).perform();
     							if (selectPrivateKeyOperationResult.getStatus().equals(BasicOperationStatus.SUCCESS)) {
     								final DSSPrivateKeyEntry key = selectPrivateKeyOperationResult.getResult();
 
@@ -114,7 +117,7 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
     									resp.setPreferredDigest(productAdapter.getPreferredDigestAlgorithm(product));
     								}
 
-    								if (api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
+								if (!req.isLocalSigning() && api.getAppConfig().isEnablePopUps() && api.getAppConfig().isEnableInformativePopUps()) {
     									this.getOperationFactory().getOperation(UIOperation.class, "/fxml/message.fxml", new Object[] {
     											"certificates.flow.finished"
     									}).perform();
@@ -122,6 +125,9 @@ class GetCertificateFlow extends AbstractCoreFlow<GetCertificateRequest, GetCert
                                     certificateSelected = true;
                                     return new Execution<GetCertificateResponse>(resp);
     							} else if (selectPrivateKeyOperationResult.getStatus().equals(CoreOperationStatus.BACK)) {
+                                    if (req.getSelectedProduct() != null) {
+                                        return new Execution<GetCertificateResponse>(BasicOperationStatus.USER_CANCEL);
+                                    }
                                     token.close();
                                     token = null;
     								continue;

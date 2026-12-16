@@ -239,3 +239,10 @@ ScrollPane {
 .wss-document-name { -fx-font-weight: bold; }
 .wss-window .scroll-pane, .wss-window .scroll-pane > .viewport { -fx-background-color: transparent; }
 .wss-window .progress-indicator { -fx-progress-color: #0d6efd; }
+
+.local-signing-title { -fx-font-size: 18pt; -fx-font-weight: bold; }
+.local-signing-header { -fx-padding: 0 0 18 0; }
+.local-signing-content { -fx-padding: 12 4 18 0; }
+.local-signing-section { -fx-font-size: 13pt; -fx-font-weight: bold; }
+.local-signing-group { -fx-font-size: 10pt; -fx-font-weight: bold; -fx-text-fill: #6c757d; }
+.local-signing-fingerprint, .local-signing-deadline { -fx-font-family: monospace; }

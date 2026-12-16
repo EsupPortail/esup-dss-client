@@ -14,9 +14,11 @@
 package org.esupportail.esupdssclient.view.core;
 
 import eu.europa.esig.dss.token.PasswordInputCallback;
+import eu.europa.esig.dss.token.DSSPrivateKeyEntry;
 import org.esupportail.esupdssclient.api.MessageDisplayCallback;
 
 import java.io.File;
+import java.util.List;
 
 /**
  * Représente une interface graphique visible par l'utilisateur. On peut demander l'affichage d'un panel spécifique ou montrer des panels pré-définis.
@@ -28,6 +30,10 @@ public interface UIDisplay {
 
 	PasswordInputCallback getPasswordInputCallback();
 
+    default DSSPrivateKeyEntry selectLocalSigningKey(List<DSSPrivateKeyEntry> keys) {
+        throw new IllegalStateException("No local signing view");
+    }
+
 	/** Callback scoped to the current request thread, propagated by InternalAPI. */
 	default Runnable getDssClientPasswordRequested() {
 		return null;
@@ -35,6 +41,8 @@ public interface UIDisplay {
 
 	default void setDssClientPasswordRequested(Runnable passwordRequested) {
 	}
+
+    default boolean showLocalSigningError(String key) { return false; }
 
 	MessageDisplayCallback getMessageDisplayCallback();
 	

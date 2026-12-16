@@ -64,10 +64,21 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	});
 
 	private volatile WebSocket webSocket;
+    private CompletableFuture<WebSocket> sending = CompletableFuture.completedFuture(null);
 	private volatile ScheduledFuture<?> heartbeat;
 	private volatile ScheduledFuture<?> reconnect;
 	private final StringBuilder incomingText = new StringBuilder();
 	private volatile SigningSession activeSession;
+    private final LocalSigningProtocol localSigningProtocol = new LocalSigningProtocol();
+    private volatile boolean localSigningNegotiated;
+    private volatile long authenticatedNanos;
+    private volatile String addingPkcs12;
+    private volatile ScheduledFuture<?> addingTimeout;
+    private volatile boolean negotiationClosed;
+    private volatile boolean cleaningSession;
+    private final Map<String, Integer> uncertainResults = new LinkedHashMap<>();
+    private final Map<String, Long> uncertainResultTimes = new LinkedHashMap<>();
+
 	private volatile boolean stopped;
 	private volatile boolean connecting;
 	private volatile boolean pendingApproval;
@@ -202,9 +213,11 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			return;
 		}
 		this.webSocket = webSocket;
+        sending = CompletableFuture.completedFuture(null);
 		connectionFailureStatus = null;
 		incomingText.setLength(0);
 		authenticated = false;
+        localSigningNegotiated = false;
 		logger.info("DSS client WebSocket opened for device {}", maskDeviceId(association.getDeviceId()));
 		statusListener.accept(pendingApproval
 				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
@@ -221,8 +234,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			return CompletableFuture.completedFuture(null);
 		}
 		try {
-			incomingText.append(data);
-			if (incomingText.length() > MAX_MESSAGE_CHARS) {
+			if (incomingText.length() + data.length() > MAX_MESSAGE_CHARS) {
+                incomingText.setLength(0);
+                webSocket.sendClose(1009, "message too large");
+                return CompletableFuture.completedFuture(null);
+            }
+            incomingText.append(data);
+			if (incomingText.length() > MAX_MESSAGE_CHARS
+                    || incomingText.toString().getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
 				incomingText.setLength(0);
 				webSocket.sendClose(1009, "message too large");
 				return CompletableFuture.completedFuture(null);
@@ -230,13 +249,16 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			if (last) {
 				String payload = incomingText.toString();
 				incomingText.setLength(0);
-				logger.debug("DSS client WebSocket received payload: {}", payload);
-				JsonObject message = JsonParser.parseString(payload).getAsJsonObject();
+				if (payload.getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
+                    webSocket.sendClose(1009, "message too large");
+                    return CompletableFuture.completedFuture(null);
+                }
+                JsonObject message = LocalSigningProtocol.parse(payload);
 				handleMessage(message);
 			}
 		} catch (Exception e) {
-			logger.error("Unable to process DSS client WebSocket message", e);
-			sendError(null, "client.exception", e.getMessage());
+			logger.warn("Invalid DSS client WebSocket message");
+            sendError(null, "protocol.invalid");
 		} finally {
 			webSocket.request(1);
 		}
@@ -253,6 +275,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		this.webSocket = null;
 		incomingText.setLength(0);
 		authenticated = false;
+        localSigningNegotiated = false;
 		statusListener.accept(pendingApproval
 				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
 				: DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
@@ -277,6 +300,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		this.webSocket = null;
 		incomingText.setLength(0);
 		authenticated = false;
+        localSigningNegotiated = false;
 		statusListener.accept(pendingApproval
 				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
 				: DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
@@ -338,9 +362,309 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		return Math.max(1, Math.min(MAX_RECONNECT_DELAY_SECONDS, Math.round(base * jitter)));
 	}
 
-	private void handleMessage(JsonObject message) {
-		String type = getString(message, "type");
-		logger.info("DSS client WebSocket message received: type={} correlationId={}", type, getString(message, "correlationId"));
+    private void sendExecutionError(SigningSession session, Execution<?> execution) {
+        if ("user.cancel".equals(execution.getError())) {
+            send(Map.of("type", "user_cancel", "sessionId", session.sessionId, "correlationId", session.correlationId));
+        } else {
+            sendError(session.correlationId, execution.getError(), execution.getFailedIndex(), session.sessionId);
+        }
+    }
+
+    private void progress(SigningSession session, String phase) {
+        if (activeSession == session) {
+            send(Map.of("type", "workflow_progress", "sessionId", session.sessionId,
+                    "correlationId", session.correlationId, "phase", phase));
+        }
+    }
+
+    private boolean handleLocalSigningMessage(JsonObject message, String type) {
+        if ("protocol_capabilities_request".equals(type)) {
+            if (!requireAuthenticated(message)) { return true; }
+            String correlationId = LocalSigningProtocol.requiredString(message, "correlationId");
+            if (activeSession != null || addingPkcs12 != null
+                    || System.nanoTime() - authenticatedNanos > TimeUnit.SECONDS.toNanos(5)) { return true; }
+            LocalSigningProtocol.Command previous = localSigningProtocol.find(correlationId);
+            if (previous != null) {
+                if (!previous.request.equals(message)) {
+                    sendError(correlationId, "command.replay_conflict");
+                } else if (previous.response != null) {
+                    com.google.gson.JsonArray accepted = previous.response.getAsJsonArray("extensions");
+                    if (accepted != null) {
+                        localSigningNegotiated = accepted.contains(new com.google.gson.JsonPrimitive(LocalSigningProtocol.EXTENSION));
+                        negotiationClosed = true;
+                    }
+                    send(previous.response);
+                }
+                return true;
+            }
+            if (negotiationClosed) { return true; }
+            if (!localSigningProtocol.begin(correlationId, message)) {
+                sendError(correlationId, "client.busy");
+                return true;
+            }
+            com.google.gson.JsonArray extensions = message.getAsJsonArray("supportedExtensions");
+            if (extensions == null) { throw new IllegalArgumentException("Missing supportedExtensions"); }
+            for (JsonElement extension : extensions) {
+                if (!extension.isJsonPrimitive() || !extension.getAsJsonPrimitive().isString()) {
+                    throw new IllegalArgumentException("Invalid supportedExtensions");
+                }
+            }
+            localSigningNegotiated = extensions.contains(new com.google.gson.JsonPrimitive(LocalSigningProtocol.EXTENSION));
+            negotiationClosed = true;
+            List<String> accepted = new ArrayList<>();
+            if (localSigningNegotiated) { accepted.add(LocalSigningProtocol.EXTENSION); }
+            send(Map.of("type", "protocol_capabilities_response", "correlationId", correlationId, "extensions", accepted));
+            return true;
+        }
+        boolean newCommand = List.of("local_modes_request", "local_pkcs12_add_request", "local_pkcs12_add_cancel", "session_result",
+                "certificate_request", "sign_request", "cancel_session").contains(type);
+        if (!newCommand) { return false; }
+        if (!requireAuthenticated(message)) { return true; }
+        if (!localSigningNegotiated) {
+            sendError(getString(message, "correlationId"), "protocol.unsupported");
+            return true;
+        }
+        if ("cancel_session".equals(type)) { return false; }
+        String correlationId = LocalSigningProtocol.requiredString(message, "correlationId");
+        String sessionId = getString(message, "sessionId");
+        LocalSigningProtocol.Command previous = localSigningProtocol.find(correlationId);
+        if (previous != null) {
+            if (!previous.request.equals(message)) {
+                sendError(correlationId, "command.replay_conflict", null, sessionId);
+            } else if (previous.abandoned && !"session_result".equals(type)) {
+                sendError(correlationId, "session.invalid", null, sessionId);
+            } else if (previous.response != null) { send(previous.response); }
+            return true;
+        }
+        if (sessionId != null && localSigningProtocol.terminated(sessionId)
+                && !("session_result".equals(type) && uncertainResults.containsKey(sessionId))) {
+            sendError(correlationId, "session.invalid", null, sessionId);
+            return true;
+        }
+        if (List.of("certificate_request", "sign_request", "local_pkcs12_add_request").contains(type)) {
+            requireTimestamp(message, "serverTimeEpochMs");
+            requireTimestamp(message, "deadlineEpochMs");
+        }
+        if (List.of("certificate_request", "sign_request", "session_result").contains(type)) {
+            LocalSigningProtocol.requiredString(message, "sessionId");
+        }
+        if (!localSigningProtocol.begin(correlationId, message)) {
+            sendError(correlationId, "client.busy", null, sessionId);
+            return true;
+        }
+        switch (type) {
+        case "local_modes_request":
+            signingExecutor.execute(() -> {
+                try { send(new LocalSigningModes(api, association).inventory(correlationId)); }
+                catch (Exception exception) { sendError(correlationId, "mode.unavailable"); }
+            });
+            return true;
+        case "local_pkcs12_add_request":
+            startPkcs12Add(message, correlationId);
+            return true;
+        case "local_pkcs12_add_cancel":
+            if (LocalSigningProtocol.requiredString(message, "targetCorrelationId").equals(addingPkcs12)) { cancelPkcs12Add(); }
+            send(Map.of("type", "local_pkcs12_add_cancel_ack", "correlationId", correlationId,
+                    "targetCorrelationId", message.get("targetCorrelationId").getAsString()));
+            return true;
+        case "session_result":
+            receiveSessionResult(message);
+            return true;
+        default: return false;
+        }
+    }
+
+    private void requireTimestamp(JsonObject message, String field) {
+        JsonElement value = message.get(field);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("Invalid timestamp");
+        }
+        value.getAsBigDecimal().longValueExact();
+    }
+
+    private void rememberResponse(String json) {
+        JsonObject response = JsonParser.parseString(json).getAsJsonObject();
+        String type = getString(response, "type");
+        if (type == null) { return; }
+        if (List.of("protocol_capabilities_response", "certificate_response", "sign_response", "local_modes_response", "local_pkcs12_add_response",
+                "local_pkcs12_add_cancel_ack", "session_result_ack", "error", "user_cancel", "session_expired").contains(type)
+                && !"command.replay_conflict".equals(getString(response, "errorCode"))) {
+            localSigningProtocol.complete(getString(response, "correlationId"), response);
+            if ("error".equals(type) && response.has("sessionId")) {
+                String sessionId = response.get("sessionId").getAsString();
+                if (activeSession == null || !activeSession.sessionId.equals(sessionId)) {
+                    localSigningProtocol.terminate(sessionId, false);
+                }
+            }
+        }
+    }
+
+    private void startPkcs12Add(JsonObject message, String correlationId) {
+        if (addingPkcs12 != null || activeSession != null || cleaningSession || !signingCoordinator.acquire(this)) {
+            sendError(correlationId, "client.busy");
+            return;
+        }
+        try {
+            long duration = Math.subtractExact(message.get("deadlineEpochMs").getAsLong(), message.get("serverTimeEpochMs").getAsLong());
+            if (duration <= 0 || duration > 300_000) { throw new IllegalArgumentException(); }
+            addingPkcs12 = correlationId;
+            addingTimeout = scheduler.schedule(() -> expirePkcs12Add(correlationId), duration, TimeUnit.MILLISECONDS);
+            signingExecutor.execute(() -> {
+                if (!correlationId.equals(addingPkcs12)) { return; }
+                uiDisplay.setDssClientCancellation(() -> !correlationId.equals(addingPkcs12));
+                try {
+                    Product product = uiDisplay.addLocalPkcs12(api, association.getAssociatedUrl(),
+                            () -> correlationId.equals(addingPkcs12));
+                    synchronized (this) {
+                        if (!correlationId.equals(addingPkcs12)) { return; }
+                        if (product == null) { send(Map.of("type", "user_cancel", "correlationId", correlationId)); }
+                        else {
+                            saveLocalPkcs12(product);
+                            send(Map.of("type", "local_pkcs12_add_response", "correlationId", correlationId,
+                                    "modeId", new LocalSigningModes(api, association).id(product)));
+                        }
+                        finishPkcs12Add();
+                    }
+                } catch (Exception exception) {
+                    synchronized (this) {
+                        if (correlationId.equals(addingPkcs12)) {
+                            sendError(correlationId, "mode.unavailable");
+                            finishPkcs12Add();
+                        }
+                    }
+                } finally { uiDisplay.setDssClientCancellation(null); }
+            });
+        } catch (Exception exception) {
+            signingCoordinator.release(this);
+            sendError(correlationId, "protocol.invalid");
+        }
+    }
+
+    private void saveLocalPkcs12(Product product) {
+        if (!(product instanceof ConfiguredKeystore) || ((ConfiguredKeystore) product).getType() != KeystoreType.PKCS12) {
+            throw new IllegalArgumentException("Expected local PKCS12 configuration");
+        }
+        for (Match match : api.matchingProductAdapters(product)) {
+            if (match.getAdapter() instanceof org.esupportail.esupdssclient.keystore.KeystoreProductAdapter) {
+                org.esupportail.esupdssclient.keystore.KeystoreProductAdapter keystoreProductAdapter =
+                        (org.esupportail.esupdssclient.keystore.KeystoreProductAdapter) match.getAdapter();
+                keystoreProductAdapter.saveKeystore((ConfiguredKeystore) product);
+                ((ConfiguredKeystore) product).setToBeSaved(false);
+                return;
+            }
+        }
+        throw new IllegalStateException("No local keystore adapter");
+    }
+
+    private synchronized void expirePkcs12Add(String correlationId) {
+        if (!correlationId.equals(addingPkcs12)) { return; }
+        send(Map.of("type", "session_expired", "correlationId", correlationId));
+        finishPkcs12Add();
+    }
+
+    private synchronized void cancelPkcs12Add() {
+        if (addingPkcs12 != null) {
+            send(Map.of("type", "user_cancel", "correlationId", addingPkcs12));
+            finishPkcs12Add();
+        }
+    }
+
+    private void finishPkcs12Add() {
+        addingPkcs12 = null;
+        if (addingTimeout != null) { addingTimeout.cancel(false); }
+        uiDisplay.finishDssClientSigningSession();
+        signingCoordinator.release(this);
+    }
+
+    private synchronized void receiveSessionResult(JsonObject message) {
+        SigningSession session = activeSession;
+        String correlationId = LocalSigningProtocol.requiredString(message, "correlationId");
+        String sessionId = LocalSigningProtocol.requiredString(message, "sessionId");
+        Long uncertainTime = uncertainResultTimes.get(sessionId);
+        if (uncertainTime != null && System.nanoTime() - uncertainTime >= TimeUnit.MINUTES.toNanos(15)) {
+            uncertainResultTimes.remove(sessionId);
+            uncertainResults.remove(sessionId);
+        }
+        Integer uncertainCount = uncertainResults.get(sessionId);
+        if (uncertainCount != null && validResult(message, uncertainCount)) {
+            send(Map.of("type", "session_result_ack", "sessionId", sessionId, "correlationId", correlationId));
+            uncertainResults.remove(sessionId);
+            uncertainResultTimes.remove(sessionId);
+            return;
+        }
+        if (session == null || !session.awaitingResult || !session.sessionId.equals(sessionId)) {
+            sendError(correlationId, "session.invalid", null, getString(message, "sessionId"));
+            return;
+        }
+        if (!validResult(message, session.signatureCount)) {
+            sendError(correlationId, "protocol.invalid", null, session.sessionId);
+            resultUnknown(session);
+            return;
+        }
+        logger.info("WSS server result accepted service={} sessionId={} correlationId={} status={} signatureCount={}",
+                System.identityHashCode(this), session.sessionId, correlationId, getString(message, "status"), session.signatureCount);
+        send(Map.of("type", "session_result_ack", "sessionId", session.sessionId, "correlationId", correlationId));
+        logger.info("WSS result ACK queued service={} sessionId={} correlationId={}",
+                System.identityHashCode(this), session.sessionId, correlationId);
+        finishWssUiFlow(session);
+    }
+
+    static boolean validResult(JsonObject message, int count) {
+        try {
+            String status = LocalSigningProtocol.requiredString(message, "status");
+            com.google.gson.JsonArray indexes = message.getAsJsonArray("finalizedIndexes");
+            int previous = -1;
+            for (JsonElement index : indexes) {
+                if (!index.isJsonPrimitive() || !index.getAsJsonPrimitive().isNumber()) { return false; }
+                int value = index.getAsBigDecimal().intValueExact();
+                if (value <= previous || value >= count) { return false; }
+                previous = value;
+            }
+            switch (status) {
+            case "SUCCEEDED": return indexes.size() == count;
+            case "PARTIALLY_SUCCEEDED": return !indexes.isEmpty() && indexes.size() < count;
+            case "FAILED":
+            case "CANCELLED": return indexes.isEmpty();
+            default: return false;
+            }
+        } catch (Exception exception) { return false; }
+    }
+
+    private synchronized void resultUnknown(SigningSession session) {
+        if (activeSession != session) { return; }
+        session.abandoned = true;
+        if (session.awaitingResult) {
+            long now = System.nanoTime();
+            uncertainResultTimes.entrySet().removeIf(entry -> {
+                if (now - entry.getValue() < TimeUnit.MINUTES.toNanos(15)) { return false; }
+                uncertainResults.remove(entry.getKey());
+                return true;
+            });
+            uncertainResults.put(session.sessionId, session.signatureCount);
+            uncertainResultTimes.put(session.sessionId, now);
+        }
+        session.outcomeKey = "signing.local.unknown";
+        finishWssUiFlow(session);
+    }
+
+    private void handleMessage(JsonObject message) {
+        try { processMessage(message); }
+        catch (RuntimeException exception) {
+            logger.error("Unable to dispatch WSS command service={} type={}", System.identityHashCode(this), getString(message, "type"), exception);
+            String correlationId = null;
+            String sessionId = null;
+            try {
+                correlationId = LocalSigningProtocol.requiredString(message, "correlationId");
+                if (message.has("sessionId")) { sessionId = LocalSigningProtocol.requiredString(message, "sessionId"); }
+            } catch (RuntimeException ignored) { /* Malformed identifiers must not be echoed. */ }
+            sendError(correlationId, "protocol.invalid", null, sessionId);
+        }
+    }
+
+	private void processMessage(JsonObject message) {
+		String type = LocalSigningProtocol.requiredString(message, "type");
+        if (handleLocalSigningMessage(message, type)) { return; }
+        logger.info("DSS client WebSocket message received: type={} correlationId={}", type, getString(message, "correlationId"));
 		switch (type) {
 		case "device_revoked":
 			logger.warn("DSS client device has been revoked by esup-signature: {}.", association.getAssociatedUrl());
@@ -360,6 +684,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		case "authenticated":
 			pendingApproval = false;
 			authenticated = true;
+            authenticatedNanos = System.nanoTime();
+            negotiationClosed = false;
 			reconnectAttempt = 0;
 			statusListener.accept(DssClientConnectionManager.ConnectionStatus.CONNECTED);
 			logger.info("DSS client authenticated on {}.", association.getAssociatedUrl());
@@ -381,13 +707,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				break;
 			}
 			SigningSession session = activeSession;
+            long receivedSignNanos = System.nanoTime();
 			if (session == null) {
 				handleSignRequest(message);
 				break;
 			}
 			signingExecutor.execute(() -> {
 				if (session != null && activeSession == session) {
-					runSession(session, () -> handleSignRequest(message));
+					runSession(session, () -> handleSignRequest(message, receivedSignNanos));
 				}
 			});
 			break;
@@ -404,36 +731,52 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		String correlationId = getString(message, "correlationId");
 		logger.warn("Rejecting DSS client request before server authentication: type={} correlationId={}",
 				getString(message, "type"), correlationId);
-		sendError(correlationId, "client.not_authenticated", "Le serveur esup-signature n'est pas authentifié");
+		sendError(correlationId, "client.not_authenticated");
 		return false;
 	}
 
 	private void handleCertificateRequest(JsonObject message) {
+        negotiationClosed = true;
 		String correlationId = getString(message, "correlationId");
 		String sessionId = getString(message, "sessionId");
 		if (sessionId == null || sessionId.isBlank()) {
-			sendError(correlationId, "client.invalid_session", "sessionId est obligatoire");
+			sendError(correlationId, "session.invalid");
 			return;
 		}
-		if (activeSession != null) {
-			sendError(correlationId, "client.busy", "Une autre demande de signature est déjà en cours", null, sessionId);
+		if (activeSession != null || addingPkcs12 != null || cleaningSession) {
+			sendError(correlationId, "client.busy", null, sessionId);
 			return;
 		}
 		if (!signingCoordinator.acquire(this)) {
-			sendError(correlationId, "client.busy", "Une autre demande de signature est déjà en cours", null, sessionId);
+			sendError(correlationId, "client.busy", null, sessionId);
 			return;
 		}
 		SigningSession session = new SigningSession(sessionId, correlationId, documentContext(message));
+
+        try {
+            JsonObject selectedMode = message.getAsJsonObject("selectedMode");
+            LocalSigningProtocol.requiredString(selectedMode, "inventoryId");
+            String modeId = LocalSigningProtocol.requiredString(selectedMode, "modeId");
+            session.modeId = modeId;
+        } catch (Exception exception) {
+            sendError(correlationId, "protocol.invalid", null, sessionId);
+            localSigningProtocol.terminate(sessionId, true);
+            signingCoordinator.release(this);
+            return;
+        }
+
 		activeSession = session;
 		signingExecutor.execute(() -> runSession(session, () -> processCertificateRequest(message, session)));
 	}
 
 	private void runSession(SigningSession session, Runnable action) {
 		uiDisplay.setDssClientCancellation(() -> activeSession != session);
+        uiDisplay.setDssClientPasswordRequested(() -> progress(session, "unlocking"));
 		try {
 			action.run();
 		} finally {
 			uiDisplay.setDssClientCancellation(null);
+            uiDisplay.setDssClientPasswordRequested(null);
 			if (activeSession != session) {
 				closeSessionToken(session);
 			}
@@ -447,7 +790,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 		session.secretRequested = true;
 		send(Map.of("type", "workflow_progress", "sessionId", session.sessionId,
-				"correlationId", correlationId, "phase", "secret_requested"));
+				"correlationId", correlationId, "phase", "unlocking"));
 	}
 
 	private void processCertificateRequest(JsonObject message, SigningSession session) {
@@ -457,6 +800,18 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		String sessionId = session.sessionId;
 		String correlationId = session.correlationId;
 		uiDisplay.startDssClientSigningSession();
+        uiDisplay.useLocalSigningPresentation(association.getAssociatedUrl());
+
+        uiDisplay.setLocalSigningCancel(() -> {
+            synchronized (this) {
+                if (activeSession != session || session.awaitingResult) { return; }
+                send(Map.of("type", "user_cancel", "sessionId", session.sessionId, "correlationId", session.correlationId));
+                session.abandoned = true;
+                finishWssUiFlow(session);
+            }
+        });
+
+        progress(session, "documents_review");
 		try {
 			logger.info("Processing certificate_request correlationId={}", correlationId);
 			JsonElement documents = message.get("documents");
@@ -466,13 +821,19 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			}
 			session.documents = DssClientDocument.parse(message, count);
 			startRequestDeadline(session, message, session.receivedNanos);
-			if (!confirmSignature(session.documents, session.documentContext.origin())) {
-				if (activeSession == session) {
-					send(Map.of("type", "user_cancel", "sessionId", sessionId, "correlationId", correlationId));
-					finishWssUiFlow(session);
-				}
-				return;
-			}
+            uiDisplay.beginLocalSigning(session.documents, session.documentContext.origin());
+
+            session.selectedProduct = new LocalSigningModes(api, association).resolve(session.modeId);
+            if (!requestActive(session)) { return; }
+            if (session.selectedProduct == null || !session.selectedProduct.isEnabled()) {
+                String code = "mode.unknown";
+                if (session.selectedProduct != null) { code = "mode.unavailable"; }
+                sendError(correlationId, code, null, sessionId);
+                finishWssUiFlow(session);
+                return;
+            }
+            uiDisplay.setLocalSigningMode(session.selectedProduct);
+
 			if (!requestActive(session)) {
 				return;
 			}
@@ -480,6 +841,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			send(Map.of("type", "workflow_progress", "sessionId", sessionId,
 					"correlationId", correlationId, "phase", "certificate_selection"));
 			GetCertificateRequest request = new GetCertificateRequest();
+            request.setSelectedProduct(session.selectedProduct);
+            request.setLocalSigning(true);
 			request.setCloseToken(false);
 			Execution<GetCertificateResponse> execution;
 			uiDisplay.setDssClientPasswordRequested(() -> notifySecretRequested(session, correlationId));
@@ -495,14 +858,23 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				return;
 			}
 			if (!execution.isSuccess()) {
-				logger.warn("Certificate request failed with operation error: {}", execution.getErrorMessage());
-				sendError(correlationId, execution.getError(), execution.getErrorMessage(), null, sessionId);
+				logger.warn("Certificate request failed with operation error: {}", execution.getError());
+				sendExecutionError(session, execution);
 				finishWssUiFlow(session);
 				return;
 			}
 			if (!requestActive(session)) {
 				return;
 			}
+            if (!uiDisplay.confirmLocalSigning()) {
+                if (activeSession == session) {
+                    send(Map.of("type", "user_cancel", "sessionId", sessionId, "correlationId", correlationId));
+                    session.abandoned = true;
+                    finishWssUiFlow(session);
+                }
+                return;
+            }
+            if (!requestActive(session)) { return; }
 			GetCertificateResponse certificate = execution.getResponse();
 			logger.info("Certificate selected for correlationId={}, tokenId={}, keyId={}, encryptionAlgorithm={}",
 					correlationId,
@@ -516,41 +888,60 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			response.put("certificate", encodeCertificate(certificate.getCertificate()));
 			response.put("certificateChain", encodeCertificateChain(certificate.getCertificateChain()));
 			response.put("encryptionAlgorithm", certificate.getEncryptionAlgorithm().getName());
-			send(response);
-			if (activeSession == session) {
-				session.timeout.cancel(false);
-				uiDisplay.clearDssClientDeadline();
-			}
+            synchronized (this) {
+                if (!requestActive(session)) { return; }
+                session.timeout.cancel(false);
+                uiDisplay.clearDssClientDeadline();
+
+                progress(session, "ready_to_sign");
+                uiDisplay.showDssClientWaiting("signing.local.preparing");
+                session.deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
+                session.timeout = scheduler.schedule(() -> expireSession(session), 300, TimeUnit.SECONDS);
+
+                send(response);
+            }
 		} catch (Exception e) {
 			if (activeSession != session) {
 				return;
 			}
-			logger.error("Certificate request failed", e);
-			sendError(correlationId, "client.exception", e.getMessage(), null, sessionId);
+			logger.warn("Certificate request failed");
+			sendError(correlationId, "client.exception", null, sessionId);
 			finishWssUiFlow(session);
 		}
 	}
 
 	void handleSignRequest(JsonObject message) {
+        handleSignRequest(message, System.nanoTime());
+    }
+
+    private void handleSignRequest(JsonObject message, long receivedNanos) {
 		String correlationId = getString(message, "correlationId");
 		String sessionId = getString(message, "sessionId");
 		SigningSession session = activeSession;
 		if (sessionId == null || session == null || !session.sessionId.equals(sessionId)) {
-			sendError(correlationId, "client.invalid_session", "La session de signature est inconnue", null, sessionId);
+			sendError(correlationId, "session.invalid", null, sessionId);
 			return;
 		}
-		session.correlationId = correlationId;
+		if (session.signingStarted) {
+            sendError(correlationId, "session.invalid", null, sessionId);
+            return;
+        }
+        session.signingStarted = true;
+        session.correlationId = correlationId;
 		DocumentContext documentContext = session.documentContext;
 		try {
 			boolean batchRequest = message.has("dataToSign") && message.get("dataToSign").isJsonArray();
 			List<ToBeSigned> valuesToSign = parseDataToSign(message);
+            session.signatureCount = valuesToSign.size();
 			List<List<DssClientDocument>> documents = DssClientDocument.parse(message, valuesToSign.size());
 			logger.info("Processing sign_request correlationId={}, documentName={}, origin={}, signatureCount={}",
 					correlationId, documentContext.documentName(), documentContext.origin(), valuesToSign.size());
 			if (!documents.equals(session.documents)) {
-				throw new IllegalArgumentException("Les documents diffèrent du contrôle validé");
+				sendError(correlationId, "documents.mismatch", null, sessionId);
+                finishWssUiFlow(session);
+                return;
 			}
-			startRequestDeadline(session, message);
+			startRequestDeadline(session, message, receivedNanos);
 			if (!requestActive(session)) {
 				return;
 			}
@@ -558,9 +949,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				throw new IllegalStateException("Aucun certificat n'a ete selectionne");
 			}
 			uiDisplay.setDssClientSigningStep(StandaloneUIDisplay.DssClientSigningStep.SIGNATURE);
-			DigestAlgorithm digestAlgorithm = DigestAlgorithm.forName(getString(message, "digestAlgo"), DigestAlgorithm.SHA256);
+			progress(session, "signing");
+            Map<String, Object> signatureResponse;
+            DigestAlgorithm digestAlgorithm = DigestAlgorithm.forName(LocalSigningProtocol.requiredString(message, "digestAlgo"));
+            if (digestAlgorithm == null) { throw new IllegalArgumentException("Unsupported digest"); }
+
 			if (batchRequest) {
 				SignatureBatchRequest request = new SignatureBatchRequest();
+                request.setLocalSigning(true);
 				request.setTokenId(session.certificate.getTokenId());
 				request.setKeyId(session.certificate.getKeyId());
 				request.setValuesToSign(valuesToSign);
@@ -585,8 +981,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				}
 				if (!execution.isSuccess()) {
 					logger.warn("Batch signature request failed at index={} with operation error: {}",
-							execution.getFailedIndex(), execution.getErrorMessage());
-					sendError(correlationId, execution.getError(), execution.getErrorMessage(), execution.getFailedIndex(), sessionId);
+							execution.getFailedIndex(), execution.getError());
+					sendExecutionError(session, execution);
 					finishWssUiFlow(session);
 					return;
 				}
@@ -598,14 +994,15 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 						.toList();
 				logger.info("Batch signature request completed correlationId={}, signatureCount={}",
 						correlationId, signatureValues.size());
-				send(Map.of(
+                signatureResponse = Map.of(
 						"type", "sign_response",
 						"sessionId", sessionId,
 						"correlationId", correlationId,
 						"signatureValues", signatureValues
-				));
+                );
 			} else {
 				SignatureRequest request = new SignatureRequest();
+                request.setLocalSigning(true);
 				request.setCancellationRequested(() -> activeSession != session || System.nanoTime() >= session.deadlineNanos);
 				request.setTokenId(session.certificate.getTokenId());
 				request.setKeyId(session.certificate.getKeyId());
@@ -617,8 +1014,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 					return;
 				}
 				if (!execution.isSuccess()) {
-					logger.warn("Signature request failed with operation error: {}", execution.getErrorMessage());
-					sendError(correlationId, execution.getError(), execution.getErrorMessage(), null, sessionId);
+					logger.warn("Signature request failed with operation error: {}", execution.getError());
+					sendExecutionError(session, execution);
 					finishWssUiFlow(session);
 					return;
 				}
@@ -629,32 +1026,54 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 				String signatureValue = Base64.getEncoder().encodeToString(execution.getResponse().getSignatureValue());
 				logger.info("Signature request completed correlationId={}, signatureLength={}",
 						correlationId, execution.getResponse().getSignatureValue().length);
-				send(Map.of(
-						"type", "sign_response",
-						"sessionId", sessionId,
-						"correlationId", correlationId,
-						"signatureValue", signatureValue
-				));
+                signatureResponse = Map.of(
+                        "type", "sign_response", "sessionId", sessionId, "correlationId", correlationId,
+                        "signatureValue", signatureValue);
 			}
-			finishWssUiFlow(session);
+            closeSessionToken(session);
+            synchronized (this) {
+                if (!requestActive(session)) { return; }
+                session.awaitingResult = true;
+                session.timeout.cancel(false);
+                uiDisplay.clearDssClientDeadline();
+                session.windowClosed = new CompletableFuture<>();
+                session.timeout = scheduler.schedule(() -> resultUnknown(session), 300, TimeUnit.SECONDS);
+                send(signatureResponse).whenComplete((ignored, failure) -> closeAfterSignResponse(session, failure));
+            }
 		} catch (Exception e) {
 			if (activeSession != session) {
 				return;
 			}
-			logger.error("Signature request failed", e);
-			sendError(correlationId, "client.exception", e.getMessage(), null, sessionId);
+			logger.warn("Signature request failed");
+			sendError(correlationId, "client.exception", null, sessionId);
 			finishWssUiFlow(session);
 		}
 	}
 
-	private void startRequestDeadline(SigningSession session, JsonObject message) {
-		startRequestDeadline(session, message, System.nanoTime());
-	}
+    private synchronized void closeAfterSignResponse(SigningSession session, Throwable failure) {
+        if (failure != null) {
+            session.windowClosed.completeExceptionally(failure);
+            return;
+        }
+        if (session.abandoned) {
+            session.windowClosed.complete(null);
+            return;
+        }
+        session.background = true;
+        logger.info("WSS sign_response sent; closing local window service={} sessionId={}",
+                System.identityHashCode(this), session.sessionId);
+        CompletableFuture<Void> closed = uiDisplay.finishDssClientSigningSession();
+        if (closed == null) { closed = CompletableFuture.completedFuture(null); }
+        closed.whenComplete((ignored, closeFailure) -> {
+            if (closeFailure == null) { session.windowClosed.complete(null); }
+            else { session.windowClosed.completeExceptionally(closeFailure); }
+        });
+    }
 
 	private void startRequestDeadline(SigningSession session, JsonObject message, long receivedNanos) {
 		long duration = Math.subtractExact(message.get("deadlineEpochMs").getAsLong(),
 				message.get("serverTimeEpochMs").getAsLong());
-		if (duration < 0 || duration > TimeUnit.DAYS.toMillis(1)) {
+		if (duration < 0 || duration > TimeUnit.MINUTES.toMillis(5)) {
 			throw new IllegalArgumentException("Échéance invalide");
 		}
 		if (session.timeout != null) {
@@ -683,18 +1102,46 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 	}
 
-	private synchronized void finishWssUiFlow() {
-		SigningSession session = activeSession;
-		activeSession = null;
-		if (session != null) {
-			signingExecutor.execute(() -> closeSessionToken(session));
-		}
-		if (session != null && session.timeout != null) {
-			session.timeout.cancel(false);
-		}
-		uiDisplay.finishDssClientSigningSession();
-		signingCoordinator.release(this);
-	}
+    private synchronized void finishWssUiFlow() {
+        SigningSession session = activeSession;
+        activeSession = null;
+        String sessionId = null;
+        if (session != null) { sessionId = session.sessionId; }
+        logger.info("WSS finishing session service={} sessionId={}", System.identityHashCode(this), sessionId);
+        if (session != null) {
+            localSigningProtocol.terminate(session.sessionId, session.abandoned);
+            cleaningSession = true;
+            if (session.timeout != null) { session.timeout.cancel(false); }
+        }
+        CompletableFuture<Void> windowClosed = CompletableFuture.completedFuture(null);
+        if (session != null && session.windowClosed != null) {
+            windowClosed = session.windowClosed;
+            if (!session.background && "signing.local.unknown".equals(session.outcomeKey)) {
+                uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
+            }
+        } else if (session != null && "signing.local.unknown".equals(session.outcomeKey)) {
+            uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
+        } else {
+            CompletableFuture<Void> requestedClose = uiDisplay.finishDssClientSigningSession();
+            if (requestedClose != null) { windowClosed = requestedClose; }
+        }
+        if (session == null) { signingCoordinator.release(this); return; }
+        CompletableFuture<Void> completion = windowClosed;
+        signingExecutor.execute(() -> {
+            try { closeSessionToken(session); }
+            finally {
+                completion.whenComplete((ignored, failure) -> {
+                    if (failure != null) {
+                        logger.error("WSS session window cleanup completed with failure service={} sessionId={}",
+                                System.identityHashCode(this), session.sessionId, failure);
+                    }
+                    signingCoordinator.release(this);
+                    cleaningSession = false;
+                    logger.info("WSS session released service={} sessionId={}", System.identityHashCode(this), session.sessionId);
+                });
+            }
+        });
+    }
 
 	// Runs on signingExecutor so cancellation cannot close a token while it is in use.
 	private void closeSessionToken(SigningSession session) {
@@ -714,9 +1161,16 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	}
 
 	private synchronized void abortActiveSession() {
-		if (activeSession != null) {
-			finishWssUiFlow();
-		} else if (signingCoordinator.release(this)) {
+        cancelPkcs12Add();
+        if (cleaningSession) {
+            logger.info("WSS connection ended while JavaFX cleanup is pending service={}", System.identityHashCode(this));
+            return;
+        }
+        if (activeSession != null) {
+            resultUnknown(activeSession);
+            return;
+        }
+		if (signingCoordinator.release(this)) {
 			uiDisplay.finishDssClientSigningSession();
 		}
 	}
@@ -734,6 +1188,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			response.put("correlationId", expected.correlationId);
 		}
 		send(response);
+        expected.abandoned = true;
+        expected.outcomeKey = "signing.local.expired";
 		finishWssUiFlow();
 	}
 
@@ -741,12 +1197,10 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		String sessionId = getString(message, "sessionId");
 		SigningSession session = activeSession;
 		if (session != null && session.sessionId.equals(sessionId)) {
+            if (session.awaitingResult) { return; }
+            session.abandoned = true;
 			finishWssUiFlow(session);
 		}
-	}
-
-	private boolean confirmSignature(List<List<DssClientDocument>> documents, String origin) throws InterruptedException {
-		return uiDisplay.confirmDssClientSignature(documents, origin);
 	}
 
 	void showInformation(String title, String message) {
@@ -769,16 +1223,16 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		return new DocumentContext(documentName, association.getAssociatedUrl());
 	}
 
-	private void sendError(String correlationId, String errorCode, String errorMessage) {
-		sendError(correlationId, errorCode, errorMessage, null);
+	private void sendError(String correlationId, String errorCode) {
+		sendError(correlationId, errorCode, null);
 	}
 
-	private void sendError(String correlationId, String errorCode, String errorMessage, Integer failedIndex) {
-		sendError(correlationId, errorCode, errorMessage, failedIndex, null);
+	private void sendError(String correlationId, String errorCode, Integer failedIndex) {
+		sendError(correlationId, errorCode, failedIndex, null);
 	}
 
-	private void sendError(String correlationId, String errorCode, String errorMessage, Integer failedIndex, String sessionId) {
-		logger.warn("Sending DSS client error correlationId={}, code={}, message={}", correlationId, errorCode, errorMessage);
+	private void sendError(String correlationId, String errorCode, Integer failedIndex, String sessionId) {
+		logger.warn("Sending DSS client error correlationId={}, code={}", correlationId, errorCode);
 		Map<String, Object> response = new LinkedHashMap<>();
 		response.put("type", "error");
 		if (sessionId != null) {
@@ -793,22 +1247,35 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		if (failedIndex != null) {
 			response.put("failedIndex", failedIndex);
 		}
-		response.put("errorMessage", errorMessage == null ? "Erreur Esup-DSS-Client" : errorMessage);
+
 		send(response);
 	}
 
-	private void send(Object message) {
+	private synchronized CompletableFuture<Void> send(Object message) {
+        String json = gson.toJson(message);
+        rememberResponse(json);
 		WebSocket socket = webSocket;
 		if (socket != null && !socket.isOutputClosed()) {
-			String json = gson.toJson(message);
-			logger.debug("DSS client WebSocket sending payload: {}", json);
-			socket.sendText(json, true).whenComplete((ignored, error) -> {
-				if (error != null) {
-					logger.warn("Unable to send DSS client WebSocket message: {}", error.getMessage(), error);
-				}
-			});
+			if (json.getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
+                logger.warn("DSS client outgoing message exceeds limit");
+                socket.sendClose(1009, "message too large");
+                abortActiveSession();
+                return CompletableFuture.failedFuture(new IllegalArgumentException("Outgoing message exceeds limit"));
+            }
+            sending = sending.handle((previous, failure) -> null).thenCompose(ignored -> {
+                if (webSocket != socket || socket.isOutputClosed()) {
+                    return CompletableFuture.failedFuture(new IllegalStateException("WebSocket changed before sending"));
+                }
+                return socket.sendText(json, true);
+            });
+            CompletableFuture<Void> completed = sending.thenApply(ignored -> null);
+            completed.whenComplete((ignored, error) -> {
+                if (error != null) { onError(socket, error); }
+            });
+            return completed;
 		} else {
-			logger.warn("Cannot send DSS client WebSocket message because socket is not open: {}", message);
+			logger.warn("Cannot send DSS client WebSocket message because socket is not open");
+            return CompletableFuture.failedFuture(new IllegalStateException("WebSocket is not open"));
 		}
 	}
 
@@ -904,6 +1371,15 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		private volatile String correlationId;
 		private volatile GetCertificateResponse certificate;
 		private boolean secretRequested;
+        private Product selectedProduct;
+        private String modeId;
+        private String outcomeKey;
+        private boolean abandoned;
+        private boolean signingStarted;
+        private boolean awaitingResult;
+        private boolean background;
+        private CompletableFuture<Void> windowClosed;
+        private int signatureCount;
 		private List<List<DssClientDocument>> documents;
 		private volatile long deadlineNanos;
 		private volatile ScheduledFuture<?> timeout;

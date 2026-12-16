@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<?import javafx.geometry.Insets?>
+<BorderPane xmlns:fx="http://javafx.com/fxml/1" fx:id="localSigningRoot" prefWidth="980" prefHeight="740"
+ fx:controller="org.esupportail.esupdssclient.view.ui.LocalSigningController" styleClass="wss-window">
+ <padding><Insets top="18" right="18" bottom="18" left="18"/></padding>
+ <top><VBox spacing="8" styleClass="local-signing-header">
+  <Label text="%signing.local.title" styleClass="local-signing-title"/>
+  <Label fx:id="origin" wrapText="true" styleClass="wss-secondary"/>
+  <Label fx:id="deadline" styleClass="local-signing-deadline"/>
+  <Label fx:id="completed" styleClass="wss-document-name"/>
+ </VBox></top>
+ <center><ScrollPane fx:id="documentsScroll" fitToWidth="true" hbarPolicy="NEVER">
+  <content><VBox spacing="18" fillWidth="true" minWidth="0" styleClass="local-signing-content">
+   <VBox spacing="10">
+    <Label text="%signing.local.documents" styleClass="local-signing-section"/>
+    <Label fx:id="count" styleClass="wss-secondary"/>
+    <VBox fx:id="documents" spacing="12"/>
+   </VBox>
+  </VBox></content>
+ </ScrollPane></center>
+ <bottom><VBox spacing="12">
+   <Separator/>
+   <VBox spacing="12">
+    <VBox fx:id="certificates" spacing="8" visible="${certificateSelect.visible}" managed="${certificateSelect.managed}">
+     <Label text="%signing.local.identity" labelFor="${certificateSelect}" styleClass="local-signing-section"/>
+     <ComboBox fx:id="certificateSelect" maxWidth="Infinity" visible="false" managed="false"/>
+    </VBox>
+    <VBox fx:id="secretArea" spacing="8">
+     <Label fx:id="secretLabel" text="%password.input" labelFor="${secret}" styleClass="wss-document-name"/>
+     <PasswordField fx:id="secret" disable="true" maxWidth="Infinity"/>
+     <Label fx:id="pinStatus" wrapText="true" styleClass="wss-secondary"/>
+     <Label fx:id="pinError" id="pin-error" wrapText="true" style="-fx-text-fill: #b42318;"/>
+    </VBox>
+   </VBox>
+   <Label fx:id="status" wrapText="true"/>
+   <ProgressBar fx:id="progress" maxWidth="Infinity" progress="-1"/>
+   <Label fx:id="error" wrapText="true" style="-fx-text-fill: #b42318;"/>
+   <StackPane fx:id="interaction"/>
+ <HBox spacing="12" alignment="CENTER_RIGHT" styleClass="btn-container">
+  <Button fx:id="cancel" text="%button.cancel" cancelButton="true" styleClass="btn-secondary"/>
+  <Button fx:id="sign" text="%signing.local.sign" disable="true" styleClass="btn-success"/>
+ </HBox>
+ </VBox></bottom>
+</BorderPane>

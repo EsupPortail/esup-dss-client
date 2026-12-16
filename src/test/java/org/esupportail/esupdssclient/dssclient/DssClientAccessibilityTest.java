@@ -6,6 +6,10 @@ import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import org.esupportail.esupdssclient.api.KeystoreType;
+import org.esupportail.esupdssclient.view.ui.ConfigureKeystoreController;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.esupportail.esupdssclient.UserPreferences;
@@ -34,6 +38,43 @@ public class DssClientAccessibilityTest {
             Platform.runLater(ready);
         }
         started.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void initialKeystoreTypeKeepsBothFormatsSelectable() throws Exception {
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/configure-keystore.fxml"), I18n.bundle());
+            loader.load();
+            ConfigureKeystoreController controller = loader.getController();
+            controller.init("Esup-DSS-Client", KeystoreType.PKCS12);
+            ComboBox<KeystoreType> types =
+                    (ComboBox<KeystoreType>) loader.getNamespace().get("keystoreType");
+            assertFalse(types.isDisabled());
+            assertEquals(List.of(KeystoreType.JKS,
+                    KeystoreType.PKCS12), types.getItems());
+            assertEquals(KeystoreType.PKCS12, types.getValue());
+            types.setValue(KeystoreType.JKS);
+            assertEquals(KeystoreType.JKS, types.getValue());
+            assertFalse(((Button) loader.getNamespace().get("selectFile")).isDisabled());
+        });
+    }
+
+    @Test
+    public void keystoreRowsFitStyledControls() throws Exception {
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/configure-keystore.fxml"), I18n.bundle());
+            Parent root = loader.load();
+            Scene scene = new Scene(root, 620, 800);
+            scene.getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toExternalForm());
+            root.applyCss();
+            root.layout();
+            Node type = root.lookup("#keystoreType");
+            Node select = root.lookup("#selectFile");
+            assertTrue("Rows must leave space between the controls",
+                    select.localToParent(select.getLayoutBounds()).getMinY()
+                            - type.localToParent(type.getLayoutBounds()).getMaxY() >= 18);
+            assertTrue(select.getLayoutBounds().getHeight() >= select.minHeight(-1));
+        });
     }
 
     @Test
@@ -127,9 +168,9 @@ public class DssClientAccessibilityTest {
                 assertEquals(List.of("", "fr", "en", "es"), language.getItems());
                 assertEquals("", language.getValue());
                 language.setValue("es");
-                ((javafx.scene.control.Button) loader.getNamespace().get("cancel")).fire();
+                ((Button) loader.getNamespace().get("cancel")).fire();
                 assertEquals("", new UserPreferences(node, secrets).getLanguage());
-                ((javafx.scene.control.Button) loader.getNamespace().get("ok")).fire();
+                ((Button) loader.getNamespace().get("ok")).fire();
                 assertEquals("es", new UserPreferences(node, secrets).getLanguage());
                 assertEquals(activeLocale, I18n.locale());
 
@@ -137,13 +178,13 @@ public class DssClientAccessibilityTest {
                 controller.init(configurer, new UserPreferences(node, secrets), false);
                 assertEquals("es", language.getValue());
                 language.setValue("");
-                ((javafx.scene.control.Button) loader.getNamespace().get("ok")).fire();
+                ((Button) loader.getNamespace().get("ok")).fire();
                 assertEquals("", new UserPreferences(node, secrets).getLanguage());
                 preferences.setLanguage("fr");
                 controller.init(configurer, preferences, true);
                 assertTrue(language.isDisabled());
                 controller.init(configurer, preferences, false);
-                ((javafx.scene.control.Button) loader.getNamespace().get("reset")).fire();
+                ((Button) loader.getNamespace().get("reset")).fire();
                 assertEquals("", new UserPreferences(node, secrets).getLanguage());
                 assertEquals(activeLocale, I18n.locale());
             } finally {
