@@ -111,18 +111,45 @@ public class LocalSigningController {
         for (int index = 0; index < groups.size(); index++) {
             Label heading = new Label(I18n.text("signing.documents.group", index + 1));
             heading.getStyleClass().add("local-signing-group");
-            VBox group = new VBox(8, heading);
+            VBox group = new VBox(12);
             group.getStyleClass().add("wss-document-card");
             for (DssClientDocument document : groups.get(index)) {
                 Label name = new Label(document.getName());
                 name.setWrapText(true);
                 name.getStyleClass().add("wss-document-name");
-                TextField fingerprint = new TextField(document.getSha256());
+                String source = document.getSha256();
+                StringBuilder presentation = new StringBuilder();
+                for (int offset = 0; offset < source.length(); offset += 4) {
+                    if (offset > 0) {
+                        presentation.append(' ');
+                    }
+                    presentation.append(source, offset, Math.min(offset + 4, source.length()));
+                }
+                TextField fingerprint = new TextField(presentation.toString()) {
+                    @Override public void copy() {
+                        if (!getSelectedText().isEmpty()) {
+                            javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+                            content.putString(getSelectedText().replace(" ", "").replace("\n", ""));
+                            javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+                        }
+                    }
+                };
                 fingerprint.setEditable(false);
                 fingerprint.getStyleClass().add("local-signing-fingerprint");
                 Label label = new Label(I18n.text("signing.documents.sha256"));
                 label.setLabelFor(fingerprint);
-                group.getChildren().addAll(name, label, fingerprint);
+                Label groupLabel = new Label(heading.getText());
+                groupLabel.getStyleClass().add("local-signing-group");
+                groupLabel.setMinWidth(Region.USE_PREF_SIZE);
+                Region spacer = new Region();
+                HBox.setHgrow(spacer, Priority.ALWAYS);
+                HBox documentHeader = new HBox(10, name, spacer, groupLabel);
+                documentHeader.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+                name.setMinWidth(0);
+                HBox.setHgrow(name, Priority.ALWAYS);
+                VBox fingerprintPanel = new VBox(4, label, fingerprint);
+                fingerprintPanel.getStyleClass().add("local-signing-fingerprint-panel");
+                group.getChildren().addAll(documentHeader, fingerprintPanel);
             }
             documents.getChildren().add(group);
         }
@@ -155,7 +182,7 @@ public class LocalSigningController {
             if (errorKey != null) { pinError.setText(I18n.text(errorKey)); }
             updatePinStatus(state);
             status.setText(I18n.text("signing.local.unlock.required"));
-            secret.requestFocus();
+            focusSecret();
         });
         return await(result);
     }
@@ -229,9 +256,21 @@ public class LocalSigningController {
             progress.setVisible(false);
             sign.setDisable(false);
             if (secretProvided) { sign.requestFocus(); }
-            else { secret.requestFocus(); }
+            else { focusSecret(); }
         });
         return await(consent);
+    }
+
+    private void focusSecret() {
+        secret.requestFocus();
+        Platform.runLater(() -> {
+            if (!ended && secretArea.isVisible() && !secret.isDisabled()
+                    && secret.getScene() != null && secret.getScene().getWindow() != null
+                    && secret.getScene().getWindow().isShowing()) {
+                secret.getScene().getWindow().requestFocus();
+                secret.requestFocus();
+            }
+        });
     }
 
     public void updatePinStatus(PinStatus state) {
@@ -277,9 +316,11 @@ public class LocalSigningController {
 
     public void deadline(long deadlineNanos) {
         deadline.setText("");
+        deadline.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("urgent"), false);
         if (deadlineNanos != 0) {
             long seconds = Math.max(0, deadlineNanos - System.nanoTime() + 999_999_999L) / 1_000_000_000L;
-            deadline.setText(I18n.text("signing.remaining", seconds));
+            deadline.setText(I18n.text("signing.local.remaining", String.format(java.util.Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)));
+            deadline.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("urgent"), seconds < 60);
             if (System.nanoTime() >= deadlineNanos) {
                 clearPendingPassword();
                 secret.clear();

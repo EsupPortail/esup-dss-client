@@ -30,6 +30,30 @@ public class AccessKitViewsTest {
         ready.get(10, TimeUnit.SECONDS);
     }
 
+    @Test public void localDeadlineKeepsExpiryAndChangesOnlyPresentation() throws Exception {
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/local-signing.fxml"), I18n.bundle());
+            Parent root = loader.load();
+            org.esupportail.esupdssclient.view.ui.LocalSigningController controller = loader.getController();
+            Label deadline = (Label) loader.getNamespace().get("deadline");
+            javafx.css.PseudoClass urgent = javafx.css.PseudoClass.getPseudoClass("urgent");
+            try (View view = new View(root)) {
+                controller.deadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(90));
+                assertEquals(I18n.text("signing.local.remaining", "01:30"), deadline.getText());
+                assertFalse(deadline.getPseudoClassStates().contains(urgent));
+                controller.deadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(59));
+                assertEquals(I18n.text("signing.local.remaining", "00:59"), deadline.getText());
+                assertTrue(deadline.getPseudoClassStates().contains(urgent));
+                controller.deadline(System.nanoTime() - 1);
+                assertEquals(I18n.text("signing.local.remaining", "00:00"), deadline.getText());
+                assertTrue(((Button) loader.getNamespace().get("sign")).isDisabled());
+                controller.deadline(0);
+                assertFalse(deadline.isManaged());
+                assertFalse(deadline.getPseudoClassStates().contains(urgent));
+            }
+        });
+    }
+
     @Test public void preferencesHaveLabelsStatesChoicesAndMaskedPassword() throws Exception {
         onFx(() -> {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/preferences.fxml"), I18n.bundle());
@@ -91,6 +115,34 @@ public class AccessKitViewsTest {
                 view.select(snapshot, option, "click");
                 assertNull(list.getSelectionModel().getSelectedItem());
                 assertTrue(view.snapshot().entries.stream().noneMatch(entry -> "Certificate three".equals(uncheckedText(entry, "label"))));
+            }
+        });
+    }
+
+    @Test public void pinFocusOutlineFollowsRoundedFieldWithoutMovingLayout() throws Exception {
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/local-signing.fxml"), I18n.bundle());
+            Parent root = loader.load();
+            PasswordField pin = (PasswordField) loader.getNamespace().get("secret");
+            Button cancel = (Button) loader.getNamespace().get("cancel");
+            pin.setDisable(false);
+            try (View view = new View(root)) {
+                cancel.requestFocus(); view.layout();
+                javafx.geometry.Insets insets = pin.getInsets();
+                double width = pin.getWidth(), height = pin.getHeight();
+                double nextY = cancel.localToScene(cancel.getBoundsInLocal()).getMinY();
+                pin.requestFocus(); view.layout();
+                assertSame(pin, view.stage.getScene().getFocusOwner());
+                assertEquals(insets, pin.getInsets());
+                assertEquals(width, pin.getWidth(), 0.001);
+                assertEquals(height, pin.getHeight(), 0.001);
+                assertEquals(nextY, cancel.localToScene(cancel.getBoundsInLocal()).getMinY(), 0.001);
+                assertEquals(10, pin.getBorder().getStrokes().get(0).getRadii().getTopLeftHorizontalRadius(), 0.001);
+                assertEquals(8, pin.getBorder().getStrokes().get(1).getRadii().getTopLeftHorizontalRadius(), 0.001);
+                java.nio.file.Path capture = java.nio.file.Path.of("target", "wss-captures", "pin-focus.png");
+                java.nio.file.Files.createDirectories(capture.getParent());
+                javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
+                        view.stage.getScene().snapshot(null), null), "png", capture.toFile());
             }
         });
     }

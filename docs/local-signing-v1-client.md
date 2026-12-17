@@ -108,3 +108,54 @@ Les erreurs structurées incluent `protocol.invalid`, `protocol.unsupported`, `s
 Les tests JavaFX utilisent le service WSS, `InternalAPI`, les flows et des fichiers PKCS12 générés localement. Ils vérifient notamment : envoi retardé puis réussi, fermeture avant le résultat serveur, résultats négatifs ou partiels sans réouverture, coupure après envoi, résultat tardif, erreurs de nettoyage, corrélations dupliquées, lot de deux signatures avec une seule saisie et un clic P12, et refus de poursuivre sans consentement au certificat en cas de choix multiple.
 
 Les essais conjoints avec esup-signature et le client redémarré restent nécessaires pour valider cette nouvelle règle de fermeture en environnement réel.
+
+
+## Inventaire des surfaces JavaFX
+
+Les vues FXML utilisent la feuille `styles/esupdssclient.css` via les scènes de
+`StandaloneUIDisplay` : `about`, `api-selection`, `configure-keystore`,
+`key-selection`, `local-signing`, `manage-keystores`, `message`,
+`message-no-button`, `password-input`, `pkcs11-params`, `preferences`,
+`product-selection`, `provide-feedback`, `save-keystore`, `store-result` et
+`unsupported-product`.
+
+Les surfaces construites en Java sont les fenêtres de `StandaloneUIDisplay`
+(dont les confirmations documentaires et interactions intégrées),
+`DssClientPromptWindow`, `SystrayFallbackWindow` et les dialogues de
+`DssClientSetupDialog` (associations, saisie du lien, confirmations de révocation
+et de dissociation). Toutes chargent déjà la feuille commune. Les deux alertes
+du preloader la chargent désormais aussi. Le splash illustré conserve son fond
+blanc et sa présentation propre.
+
+Les boutons communs sont plus compacts ; les zones de texte retrouvent un fond
+clair. Les cartes d'association réutilisent `wss-document-card`, sans style inline
+qui masquerait leur fond et leur bordure. Les styles locaux du code d'approbation,
+du lien d'association et des indicateurs de connexion restent nécessaires à leur
+lisibilité. Les bordures de focus communes sont conservées.
+
+La vue locale conserve ses identifiants, ses contrôles de validation et ses actions.
+Les empreintes sont présentées par blocs de quatre, sur une seule ligne avec défilement horizontal ; la copie
+retire uniquement les séparateurs ajoutés à la présentation. Le délai utilise une
+clé dédiée pour ne pas modifier les autres utilisateurs du libellé en secondes.
+Aucun stepper client ni état supplémentaire n'est ajouté.
+
+### Vérification et limites
+
+- Capture JavaFX examinée : signature locale avec deux documents, nom long et
+  erreur PIN (`target/wss-captures/local-compact.png`).
+- Tests : parcours locaux, copie des empreintes, délai normal / sous une minute /
+  expiré / absent, focus, accessibilité, traductions et splash.
+- Les 16 FXML sont analysables en XML et leurs clés de texte existent dans le
+  bundle par défaut. Le chargement JavaFX effectif est exercé par les tests pour
+  la signature locale et les préférences ; ce contrôle statique ne remplace pas
+  l'ouverture de toutes les autres vues.
+- Sans inspection visuelle individuelle : les 15 autres vues FXML, les
+  confirmations documentaires de StandaloneUIDisplay, DssClientPromptWindow,
+  les dialogues DssClientSetupDialog, SystrayFallbackWindow et les alertes de
+  démarrage. Le délai sous une minute est vérifié automatiquement et sur la capture locale.
+- Le FileChooser natif conserve le thème et les limites du système ; la CSS
+  JavaFX ne personnalise ni son contenu ni les décorations natives des fenêtres.
+
+La retouche suivante rapproche la vue locale de la référence : fond blanc,
+cartes lavande (#f3f2fd), bordures gris violet (#cdd0e3), délai en pastille
+bleue (#dce4ff), titre et délai alignés, PIN sous les documents et actions en bas.

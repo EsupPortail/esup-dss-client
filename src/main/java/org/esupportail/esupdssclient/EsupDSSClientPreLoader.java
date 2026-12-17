@@ -66,6 +66,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 				+", header = " + preloaderMessage.getHeaderText() + ", content = " + preloaderMessage.getContentText());
 
 			final Alert alert = new Alert(preloaderMessage.getMessageType());
+			alert.getDialogPane().getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toExternalForm());
 			alert.setTitle(preloaderMessage.getTitle());
 			alert.setHeaderText(preloaderMessage.getHeaderText());
 			alert.setContentText(preloaderMessage.getContentText());
@@ -117,6 +118,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 		
 		// Display dialog
 		final Alert alert = new Alert(AlertType.WARNING);
+		alert.getDialogPane().getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toExternalForm());
 		alert.setTitle(resourceBundle.getString("preloader.error"));
 		alert.setHeaderText(MessageFormat.format(resourceBundle.getString("preloader.error.occurred"), getConfig().getApplicationName()));
 		alert.setContentText(resourceBundle.getString("contact.application.provider"));

@@ -32,6 +32,37 @@ import static org.mockito.Mockito.*;
 public class LocalSigningViewTest {
     @BeforeClass public static void toolkit() throws Exception { DssClientAccessibilityTest.startToolkit(); }
 
+    @Test public void fingerprintsCopyExactly() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            fixture.documents = "[[{\"name\":\"" + "Document avec un nom très long — ".repeat(5)
+                    + ".pdf\",\"sha256\":\"" + "a".repeat(64)
+                    + "\"},{\"name\":\"Annexe.pdf\",\"sha256\":\"" + "b".repeat(64) + "\"}]]";
+            fixture.start();
+            fixture.waitFx(() -> !fixture.node("#secret").isDisabled());
+            fixture.onFx(() -> {
+                TextField fingerprint = (TextField) fixture.node("#documents").lookup(".local-signing-fingerprint");
+                assertFalse(fingerprint.isEditable());
+                assertTrue(fingerprint.getText().contains("aaaa aaaa"));
+                assertFalse(fingerprint.getText().contains("\n"));
+                assertEquals(79, fingerprint.getText().length());
+                fingerprint.selectAll();
+                fingerprint.copy();
+                assertEquals("a".repeat(64), javafx.scene.input.Clipboard.getSystemClipboard().getString());
+                ((Label) fixture.node("#pin-error")).setText(I18n.text("signing.pin.incorrect"));
+                Label deadline = (Label) fixture.node("#deadline");
+                deadline.setText(I18n.text("signing.local.remaining", "00:50"));
+                deadline.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("urgent"), true);
+                fixture.stage.getScene().getRoot().applyCss();
+                fixture.stage.getScene().getRoot().layout();
+                Path capture = Paths.get("target", "wss-captures", "local-compact.png");
+                Files.createDirectories(capture.getParent());
+                javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
+                        fixture.stage.getScene().snapshot(null), null), "png", capture.toFile());
+            });
+        } finally { fixture.close(); }
+    }
+
     @Test public void unlockSelectConsentSignAndFinalizeInSameView() throws Exception {
         runSigning(false);
     }
@@ -74,6 +105,7 @@ public class LocalSigningViewTest {
             Object documents = fixture.node("#documents");
             fixture.onFx(() -> {
                 assertFalse(fixture.hasMessage("certificate_response"));
+                assertSame(fixture.node("#secret"), fixture.stage.getScene().getFocusOwner());
                 assertTrue(fixture.button("#sign").isDisabled());
                 assertNoNavigation(fixture.stage.getScene().getRoot());
                 fixture.capture("deverrouillage", failed);
@@ -84,6 +116,7 @@ public class LocalSigningViewTest {
                     && !fixture.node("#secret").isDisabled());
             fixture.onFx(() -> {
                 assertEquals("", ((PasswordField) fixture.node("#secret")).getText());
+                assertSame(fixture.node("#secret"), fixture.stage.getScene().getFocusOwner());
                 assertEquals(I18n.text("signing.pin.remaining", 2), ((Label) fixture.node("#pinStatus")).getText());
                 ((PasswordField) fixture.node("#secret")).setText("1234");
                 fixture.button("#sign").fire();

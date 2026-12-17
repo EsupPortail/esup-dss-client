@@ -152,8 +152,7 @@ public class DssClientSetupDialog {
 			steps.setStyle("-fx-text-fill: #343a40; -fx-font-size: 11.5pt;");
 			VBox onboarding = new VBox(14, welcome, explanation, steps);
 			onboarding.setPadding(new Insets(18));
-			onboarding.setStyle("-fx-border-color: #ced4da; -fx-border-radius: 7; -fx-background-radius: 7; "
-					+ "-fx-background-color: #f8f9fa;");
+			onboarding.getStyleClass().add("wss-document-card");
 			associationRows.getChildren().add(onboarding);
             if (restoreFocus) {
                 ((Node) associationRows.getProperties().get("focusFallback")).requestFocus();
@@ -220,8 +219,7 @@ public class DssClientSetupDialog {
 			HBox row = new HBox(12, description, dissociate);
 			row.setAlignment(Pos.CENTER_LEFT);
 			row.setPadding(new Insets(10));
-			row.setStyle("-fx-border-color: #ced4da; -fx-border-radius: 7; -fx-background-radius: 7; "
-					+ "-fx-background-color: #f8f9fa;");
+			row.getStyleClass().add("wss-document-card");
 			associationRows.getChildren().add(row);
         }
         if (restoreFocus) {

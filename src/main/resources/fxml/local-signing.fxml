@@ -3,44 +3,48 @@
 <?import javafx.scene.layout.*?>
 <?import javafx.geometry.Insets?>
 <BorderPane xmlns:fx="http://javafx.com/fxml/1" fx:id="localSigningRoot" prefWidth="980" prefHeight="740"
- fx:controller="org.esupportail.esupdssclient.view.ui.LocalSigningController" styleClass="wss-window">
- <padding><Insets top="18" right="18" bottom="18" left="18"/></padding>
+ fx:controller="org.esupportail.esupdssclient.view.ui.LocalSigningController" styleClass="wss-window,local-signing-window">
+ <padding><Insets top="24" right="24" bottom="18" left="24"/></padding>
  <top><VBox spacing="8" styleClass="local-signing-header">
-  <Label text="%signing.local.title" styleClass="local-signing-title"/>
-  <Label fx:id="origin" wrapText="true" styleClass="wss-secondary"/>
-  <Label fx:id="deadline" styleClass="local-signing-deadline"/>
-  <Label fx:id="completed" styleClass="wss-document-name"/>
+  <HBox spacing="12" alignment="CENTER_LEFT">
+   <VBox spacing="4" HBox.hgrow="ALWAYS" minWidth="0">
+    <Label text="%signing.local.title" wrapText="true" styleClass="local-signing-title"/>
+    <Label fx:id="origin" wrapText="true" styleClass="wss-secondary"/>
+   </VBox>
+   <Label fx:id="deadline" minWidth="-Infinity" styleClass="local-signing-deadline"/>
+  </HBox>
+  <Label fx:id="completed" styleClass="local-signing-group"/>
  </VBox></top>
- <center><ScrollPane fx:id="documentsScroll" fitToWidth="true" hbarPolicy="NEVER">
-  <content><VBox spacing="18" fillWidth="true" minWidth="0" styleClass="local-signing-content">
-   <VBox spacing="10">
-    <Label text="%signing.local.documents" styleClass="local-signing-section"/>
-    <Label fx:id="count" styleClass="wss-secondary"/>
-    <VBox fx:id="documents" spacing="12"/>
+ <center><VBox spacing="16"><ScrollPane fx:id="documentsScroll" fitToWidth="true" hbarPolicy="NEVER" minHeight="0" prefHeight="300" maxHeight="420" VBox.vgrow="ALWAYS">
+  <content><VBox spacing="8" fillWidth="true" minWidth="0" styleClass="local-signing-content">
+   <VBox spacing="8">
+    <HBox spacing="12" alignment="CENTER_LEFT">
+     <Label text="%signing.local.documents" wrapText="true" HBox.hgrow="ALWAYS" maxWidth="Infinity" styleClass="local-signing-section"/>
+     <Label fx:id="count" wrapText="true" styleClass="local-signing-group"/>
+    </HBox>
+    <VBox fx:id="documents" spacing="8"/>
    </VBox>
   </VBox></content>
- </ScrollPane></center>
- <bottom><VBox spacing="12">
-   <Separator/>
-   <VBox spacing="12">
+ </ScrollPane>
+   <VBox spacing="8" styleClass="local-signing-validation">
     <VBox fx:id="certificates" spacing="8" visible="${certificateSelect.visible}" managed="${certificateSelect.managed}">
      <Label text="%signing.local.identity" labelFor="${certificateSelect}" styleClass="local-signing-section"/>
      <ComboBox fx:id="certificateSelect" maxWidth="Infinity" visible="false" managed="false"/>
     </VBox>
     <VBox fx:id="secretArea" spacing="8">
+     <Label fx:id="pinStatus" wrapText="true" styleClass="wss-secondary"/>
      <Label fx:id="secretLabel" text="%password.input" labelFor="${secret}" styleClass="local-signing-section"/>
      <PasswordField fx:id="secret" disable="true" maxWidth="Infinity"/>
-     <Label fx:id="pinStatus" wrapText="true" styleClass="wss-secondary"/>
-     <Label fx:id="pinError" id="pin-error" wrapText="true" style="-fx-text-fill: #b42318;"/>
+     <Label fx:id="pinError" id="pin-error" wrapText="true" styleClass="validation-error"/>
     </VBox>
-   </VBox>
    <Label fx:id="status" wrapText="true"/>
    <ProgressBar fx:id="progress" maxWidth="Infinity" progress="-1"/>
-   <Label fx:id="error" wrapText="true" style="-fx-text-fill: #b42318;"/>
+   <Label fx:id="error" wrapText="true" styleClass="validation-error"/>
    <StackPane fx:id="interaction"/>
- <HBox spacing="12" alignment="CENTER_RIGHT" styleClass="btn-container">
+   </VBox>
+ </VBox></center>
+ <bottom><HBox spacing="8" alignment="CENTER_RIGHT" styleClass="btn-container">
   <Button fx:id="cancel" text="%button.cancel" cancelButton="true" styleClass="btn-secondary"/>
   <Button fx:id="sign" text="%signing.local.sign" disable="true" styleClass="btn-success"/>
- </HBox>
- </VBox></bottom>
+ </HBox></bottom>
 </BorderPane>

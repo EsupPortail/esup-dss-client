@@ -12,7 +12,7 @@
  * Consultez la Licence pour les autorisations et les restrictions linguistiques spécifiques relevant de la Licence.
  */
 
-/* The splash screen does not load this stylesheet. */
+/* Shared JavaFX surfaces; the image splash keeps its own presentation. */
 .root { -fx-background-color: #F8FAFC; -fx-font-size: 10.75pt; }
 
 .unsupported-product  {
@@ -27,10 +27,10 @@ Button {
     -fx-background-color: #6c757d;
     -fx-background-insets: 0;
     -fx-background-radius: 4;
-    -fx-padding: 10 20 10 20;
-    -fx-min-height: 46;
+    -fx-padding: 8 16 8 16;
+    -fx-min-height: 38;
     -fx-min-width: 112;
-    -fx-font-size: 13pt;
+    -fx-font-size: 11pt;
     -fx-border-width: 0;
     -fx-border-radius: 4;
     -fx-text-alignment: center;
@@ -174,7 +174,7 @@ RadioButton {
 }
 
 .text-area .content{
-    -fx-background-color: #C0C0C0;
+    -fx-background-color: #ffffff;
 }
 
 .label-left-align {
@@ -240,10 +240,24 @@ ScrollPane {
 .wss-window .scroll-pane, .wss-window .scroll-pane > .viewport { -fx-background-color: transparent; }
 .wss-window .progress-indicator { -fx-progress-color: #0d6efd; }
 
-.local-signing-title { -fx-font-size: 18pt; -fx-font-weight: bold; }
-.local-signing-header { -fx-padding: 0 0 18 0; }
-.local-signing-content { -fx-padding: 12 4 18 0; }
-.local-signing-section { -fx-font-size: 13pt; -fx-font-weight: bold; }
-.local-signing-group { -fx-font-size: 10pt; -fx-font-weight: bold; -fx-text-fill: #6c757d; }
-.local-signing-fingerprint, .local-signing-deadline { -fx-font-family: monospace; }
-.local-signing-fingerprint { -fx-font-size: 9pt; }
+.local-signing-window { -fx-background-color: white; -fx-font-family: "SansSerif"; -fx-text-fill: #25272e; }
+.local-signing-title { -fx-font-size: 18pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.local-signing-header { -fx-padding: 0 0 16 0; -fx-border-color: transparent transparent #cdd0e3 transparent; -fx-border-width: 0 0 1 0; }
+.local-signing-content { -fx-padding: 20 2 16 0; }
+.local-signing-section { -fx-font-size: 12pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.local-signing-group { -fx-font-size: 9.5pt; -fx-font-weight: bold; -fx-text-fill: #575b6c; }
+.local-signing-window .wss-document-card { -fx-padding: 16; -fx-background-radius: 12; -fx-border-radius: 12; -fx-border-color: #cdd0e3; }
+.local-signing-window .wss-document-name { -fx-font-size: 12pt; -fx-text-fill: #25272e; }
+.local-signing-fingerprint-panel { -fx-background-color: #f3f2fd; -fx-border-color: #cdd0e3; -fx-background-radius: 8; -fx-border-radius: 8; -fx-padding: 8; }
+.local-signing-fingerprint-panel > .label { -fx-font-size: 9.5pt; -fx-text-fill: #575b6c; -fx-font-weight: bold; }
+.local-signing-fingerprint { -fx-font-family: monospace; -fx-font-size: 10pt; -fx-background-color: transparent; -fx-padding: 0; }
+.local-signing-validation { -fx-background-color: #f3f2fd; -fx-border-color: #cdd0e3; -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 16; }
+.local-signing-validation .text-field { -fx-background-color: #cdd0e3, white; -fx-background-insets: 2, 3; -fx-background-radius: 8, 7; -fx-border-radius: 10, 8; -fx-padding: 10; }
+.local-signing-deadline { -fx-font-size: 10pt; -fx-font-weight: bold; -fx-background-color: #dce4ff; -fx-background-radius: 16; -fx-padding: 5 12; -fx-text-fill: #28436e; }
+.local-signing-deadline:urgent { -fx-background-color: #fff1da; -fx-text-fill: #854d0e; }
+.local-signing-window .btn-success { -fx-background-color: #087348; }
+.local-signing-window .btn-success:hover { -fx-background-color: #065b39; }
+.validation-error { -fx-text-fill: #b42318; }
+.dialog-pane { -fx-background-color: #F8FAFC; }
+.dialog-pane > .header-panel { -fx-background-color: #eef2f8; }
+.text-field, .combo-box { -fx-background-radius: 4; }
