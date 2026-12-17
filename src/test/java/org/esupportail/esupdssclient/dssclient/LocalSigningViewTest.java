@@ -46,9 +46,28 @@ public class LocalSigningViewTest {
 
     private void runSigning(boolean failed) throws Exception { runSigning(failed, false); }
 
+    @Test public void partialServerResultStaysInBackground() throws Exception {
+        runSigning(false, false, "PARTIALLY_SUCCEEDED", "[0]");
+    }
+
+    @Test public void cancelledServerResultStaysInBackground() throws Exception {
+        runSigning(false, false, "CANCELLED", "[]");
+    }
+
     private void runSigning(boolean failed, boolean disconnected) throws Exception {
+        String status = "SUCCEEDED";
+        String indexes = "[0]";
+        if (failed) { status = "FAILED"; indexes = "[]"; }
+        runSigning(failed, disconnected, status, indexes);
+    }
+
+    private void runSigning(boolean failed, boolean disconnected, String status, String finalizedIndexes) throws Exception {
         Fixture fixture = new Fixture();
         try {
+            if ("PARTIALLY_SUCCEEDED".equals(status)) {
+                fixture.documents = "[" + fixture.documents.substring(1, fixture.documents.length() - 1) + ","
+                        + fixture.documents.substring(1, fixture.documents.length() - 1) + "]";
+            }
             fixture.start();
             fixture.waitFx(() -> fixture.node("#secret").isVisible() && !fixture.node("#secret").isDisabled());
             Parent surface = fixture.stage.getScene().getRoot().lookup("#localSigningRoot").getParent();
@@ -113,33 +132,27 @@ public class LocalSigningViewTest {
             });
             fixture.waitFor(() -> fixture.hasMessage("certificate_response"));
             assertEquals(1, fixture.countMessages("certificate_response"));
-            fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
+            String data = "\"dW4=\"";
+            int expected = 1;
+            if ("PARTIALLY_SUCCEEDED".equals(status)) { data = "[\"dW4=\",\"ZGV1eA==\"]"; expected = 2; }
+            fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":" + data + ",\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
             fixture.waitFor(() -> fixture.hasMessage("sign_response"));
-            fixture.waitFx(() -> ((Label) fixture.node("#status")).getText().equals(I18n.text("signing.local.finalizing")));
-            fixture.onFx(() -> {
-                assertTrue(fixture.stage.isShowing());
-                assertSame(documents, fixture.node("#documents"));
-                assertSame(surface, fixture.node("#localSigningRoot").getParent());
-                assertEquals(I18n.text("signing.pin.remaining", 2), ((Label) fixture.node("#pinStatus")).getText());
-                assertTrue(fixture.button("#sign").isDisabled());
-                assertNoNavigation(fixture.stage.getScene().getRoot());
-                fixture.capture("finalisation", failed);
-            });
-            verify(fixture.token, times(1)).sign(any(ToBeSigned.class), any(DigestAlgorithm.class), same(fixture.secondKey));
+            fixture.waitFx(() -> !fixture.stage.isShowing());
+            assertFalse(fixture.hasMessage("session_result_ack"));
+            verify(fixture.token, times(expected)).sign(any(ToBeSigned.class), any(DigestAlgorithm.class), same(fixture.secondKey));
             verify(fixture.token, atLeastOnce()).close();
             if (disconnected) {
                 WebSocket socket = (WebSocket) field(DssClientWebSocketService.class, "webSocket").get(fixture.service);
                 fixture.service.onClose(socket, 1006, "test disconnection");
                 ExecutorService executor = (ExecutorService) field(DssClientWebSocketService.class, "signingExecutor").get(fixture.service);
                 executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
-                fixture.waitFx(() -> ((Label) fixture.node("#error")).getText().equals(I18n.text("signing.local.unknown")));
+                fixture.waitFx(() -> !fixture.stage.isShowing());
                 field(DssClientWebSocketService.class, "webSocket").set(fixture.service, socket);
                 field(DssClientWebSocketService.class, "authenticated").set(fixture.service, true);
                 field(DssClientWebSocketService.class, "localSigningNegotiated").set(fixture.service, true);
             }
-            String result = "SUCCEEDED";
-            String indexes = "[0]";
-            if (failed) { result = "FAILED"; indexes = "[]"; }
+            String result = status;
+            String indexes = finalizedIndexes;
             fixture.send("{\"type\":\"session_result\",\"sessionId\":\"session\",\"correlationId\":\"result\",\"status\":\"" + result + "\",\"finalizedIndexes\":" + indexes + "}");
             fixture.waitFor(() -> fixture.hasMessage("session_result_ack"));
             fixture.waitFx(() -> !fixture.stage.isShowing());
@@ -242,13 +255,7 @@ public class LocalSigningViewTest {
             fixture.waitFor(() -> fixture.hasMessage("sign_response"));
             verify(fixture.token, times(1)).sign(any(ToBeSigned.class), any(DigestAlgorithm.class), any());
             assertEquals(1, fixture.countMessages("sign_response"));
-            fixture.waitFx(() -> ((Label) fixture.node("#status")).getText().equals(I18n.text("signing.local.finalizing")));
-            fixture.onFx(() -> {
-                assertEquals("", ((PasswordField) fixture.node("#secret")).getText());
-                assertTrue(fixture.button("#cancel").isDisabled());
-                fixture.stage.fireEvent(new javafx.stage.WindowEvent(fixture.stage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
-                assertTrue(fixture.stage.isShowing());
-            });
+            fixture.waitFx(() -> !fixture.stage.isShowing());
         } finally { fixture.close(); }
     }
 
@@ -371,16 +378,6 @@ public class LocalSigningViewTest {
             });
             assertEquals(1, fixture.countMessages("certificate_response"));
             assertEquals(1, prompts.get());
-            fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
-            fixture.waitFor(() -> fixture.hasMessage("sign_response"));
-            assertEquals(1, prompts.get());
-            fixture.waitFx(() -> ((Label) fixture.node("#status")).getText().equals(I18n.text("signing.local.finalizing")));
-            fixture.onFx(() -> {
-                assertFalse(fixture.button("#sign").isVisible());
-                assertFalse(fixture.button("#cancel").isVisible());
-                assertEquals(I18n.text("signing.local.computed", 2, 2), ((Label) fixture.node("#completed")).getText());
-                assertTrue(fixture.stage.isShowing());
-            });
             if (cleanupFails) {
                 fixture.onFx(() -> {
                     Field controllerField = field(StandaloneUIDisplay.class, "localSigningController");
@@ -390,6 +387,15 @@ public class LocalSigningViewTest {
                     controllerField.set(fixture.uiDisplay, controller);
                 });
             }
+            fixture.signatureSend = new CompletableFuture<>();
+            fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":[\"dW4=\",\"ZGV1eA==\"],\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
+            fixture.waitFor(() -> fixture.hasMessage("sign_response"));
+            assertEquals(1, prompts.get());
+            fixture.onFx(() -> assertTrue(fixture.stage.isShowing()));
+            WebSocket socket = (WebSocket) field(DssClientWebSocketService.class, "webSocket").get(fixture.service);
+            fixture.signatureSend.complete(socket);
+            fixture.waitFx(() -> !fixture.stage.isShowing());
+            assertFalse(fixture.hasMessage("session_result_ack"));
             fixture.send("{\"type\":\"session_result\",\"sessionId\":\"session\",\"correlationId\":\"result\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0,1]}");
             fixture.waitFor(() -> fixture.hasMessage("session_result_ack"));
             fixture.waitFx(() -> !fixture.stage.isShowing());
@@ -399,6 +405,27 @@ public class LocalSigningViewTest {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) { Files.deleteIfExists(path); }
             }
         }
+    }
+
+    @Test public void failedSignResponseSendDoesNotPretendThatWindowWasSuccessfullyClosed() throws Exception {
+        Fixture fixture = new Fixture(false, 1, false);
+        try {
+            fixture.start();
+            fixture.waitFx(() -> !fixture.button("#sign").isDisabled());
+            fixture.onFx(() -> fixture.button("#sign").fire());
+            fixture.waitFor(() -> fixture.hasMessage("certificate_response"));
+            fixture.signatureSend = new CompletableFuture<>();
+            fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
+            fixture.waitFor(() -> fixture.hasMessage("sign_response"));
+            fixture.onFx(() -> assertTrue(fixture.stage.isShowing()));
+            fixture.signatureSend.completeExceptionally(new java.io.IOException("test send failure"));
+            fixture.waitFx(() -> ((Label) fixture.node("#error")).getText().equals(I18n.text("signing.local.unknown")));
+            fixture.onFx(() -> {
+                assertTrue(fixture.stage.isShowing());
+                assertTrue(fixture.button("#sign").isDisabled());
+            });
+            assertFalse(fixture.hasMessage("session_result_ack"));
+        } finally { fixture.close(); }
     }
 
     private static void assertNoNavigation(Parent root) {
@@ -423,6 +450,7 @@ public class LocalSigningViewTest {
         private final SignatureTokenConnection token = mock(SignatureTokenConnection.class);
         private final DSSPrivateKeyEntry secondKey;
         private final List<JsonObject> messages = new CopyOnWriteArrayList<>();
+        private CompletableFuture<WebSocket> signatureSend;
         private String documents = "[[{\"name\":\"Convention de stage.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"},{\"name\":\"Annexe pédagogique.pdf\",\"sha256\":\"" + "b".repeat(64) + "\"}]]";
         private final DssClientAssociation association = new DssClientAssociation("https://signature.universite.example", "device", "test-secret", "wss://signature.universite.example/ws");
         private Product product = new OpenSC("test", true);
@@ -495,7 +523,9 @@ public class LocalSigningViewTest {
             internalAPI.registerProductAdapter(productAdapter);
             WebSocket socket = mock(WebSocket.class);
             when(socket.sendText(any(), anyBoolean())).thenAnswer(invocation -> {
-                messages.add(JsonParser.parseString(invocation.getArgument(0).toString()).getAsJsonObject());
+                JsonObject message = JsonParser.parseString(invocation.getArgument(0).toString()).getAsJsonObject();
+                messages.add(message);
+                if ("sign_response".equals(message.get("type").getAsString()) && signatureSend != null) { return signatureSend; }
                 return CompletableFuture.completedFuture(socket);
             });
             service = new DssClientWebSocketService(internalAPI, association, uiDisplay, new DssClientSigningCoordinator(), state -> {}, () -> {});

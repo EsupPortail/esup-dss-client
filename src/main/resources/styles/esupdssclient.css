@@ -246,3 +246,4 @@ ScrollPane {
 .local-signing-section { -fx-font-size: 13pt; -fx-font-weight: bold; }
 .local-signing-group { -fx-font-size: 10pt; -fx-font-weight: bold; -fx-text-fill: #6c757d; }
 .local-signing-fingerprint, .local-signing-deadline { -fx-font-family: monospace; }
+.local-signing-fingerprint { -fx-font-size: 9pt; }

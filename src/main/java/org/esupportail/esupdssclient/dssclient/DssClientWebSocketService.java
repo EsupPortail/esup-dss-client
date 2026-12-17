@@ -1051,12 +1051,9 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	}
 
     private synchronized void closeAfterSignResponse(SigningSession session, Throwable failure) {
+        if (session.sendAbandoned) { return; }
         if (failure != null) {
             session.windowClosed.completeExceptionally(failure);
-            return;
-        }
-        if (session.abandoned) {
-            session.windowClosed.complete(null);
             return;
         }
         session.background = true;
@@ -1117,7 +1114,9 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         if (session != null && session.windowClosed != null) {
             windowClosed = session.windowClosed;
             if (!session.background && "signing.local.unknown".equals(session.outcomeKey)) {
+                session.sendAbandoned = true;
                 uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
+                session.windowClosed.complete(null);
             }
         } else if (session != null && "signing.local.unknown".equals(session.outcomeKey)) {
             uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
@@ -1378,6 +1377,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         private boolean signingStarted;
         private boolean awaitingResult;
         private boolean background;
+        private boolean sendAbandoned;
         private CompletableFuture<Void> windowClosed;
         private int signatureCount;
 		private List<List<DssClientDocument>> documents;

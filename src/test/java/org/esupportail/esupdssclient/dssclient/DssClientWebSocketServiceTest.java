@@ -750,7 +750,7 @@ public class DssClientWebSocketServiceTest {
     }
 
     @Test
-    public void retainsWindowUntilServerResultButClosesTokenImmediatelyAndDeduplicates() throws Exception {
+    public void closesWindowAfterSignResponseAndProcessesResultInBackground() throws Exception {
         WebSocketContext context = context();
         try {
             setField(context.service, "localSigningNegotiated", true);
@@ -768,7 +768,7 @@ public class DssClientWebSocketServiceTest {
             awaitSigning(context.service);
             assertEquals("sign_response", lastSentMessage(context.webSocket).get("type").getAsString());
             verify(token).close();
-            verify(context.uiDisplay, never()).finishDssClientSigningSession();
+            verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
             receive(context, request, true);
             verify(context.api, times(1)).sign(any());
             String result = "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"r\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0]}";
@@ -1016,6 +1016,61 @@ public class DssClientWebSocketServiceTest {
             windowClosed.complete(null);
             first.service.stop();
             second.service.stop();
+        }
+    }
+
+    @Test public void delayedSignResponseClosesOnlyOnSuccessAndEarlyResultDoesNotDoubleClose() throws Exception {
+        checkDelayedSignResponse(false);
+    }
+
+    @Test public void abandonedPendingSignResponseReleasesPostWithoutLateWindowClose() throws Exception {
+        checkDelayedSignResponse(true);
+    }
+
+    private void checkDelayedSignResponse(boolean abandon) throws Exception {
+        DssClientSigningCoordinator coordinator = new DssClientSigningCoordinator();
+        WebSocketContext context = context(coordinator, "device");
+        WebSocketContext other = contextWithoutSession(coordinator, "other");
+        CompletableFuture<WebSocket> pending = new CompletableFuture<>();
+        try {
+            when(context.webSocket.sendText(any(), anyBoolean())).thenAnswer(invocation -> {
+                JsonObject message = JsonParser.parseString(invocation.getArgument(0).toString()).getAsJsonObject();
+                if ("sign_response".equals(message.get("type").getAsString())) { return pending; }
+                return CompletableFuture.completedFuture(context.webSocket);
+            });
+            when(context.api.sign(any())).thenReturn(new Execution<>(new SignatureResponse(
+                    new SignatureValue(SignatureAlgorithm.RSA_SHA256, new byte[] {1}), null, null)));
+            receive(context, "{\"type\":\"sign_request\",\"sessionId\":\"session-1\",\"correlationId\":\"sign-delayed\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"digestAlgo\":\"SHA256\",\"dataToSign\":\"dW4=\",\"documents\":[[{\"name\":\"document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]}", true);
+            awaitSigning(context.service);
+            verify(context.uiDisplay, never()).finishDssClientSigningSession();
+            if (abandon) {
+                Field field = DssClientWebSocketService.class.getDeclaredField("activeSession");
+                field.setAccessible(true);
+                Object session = field.get(context.service);
+                java.lang.reflect.Method unknown = DssClientWebSocketService.class.getDeclaredMethod("resultUnknown", session.getClass());
+                unknown.setAccessible(true);
+                unknown.invoke(context.service, session);
+                awaitSigning(context.service);
+                assertTrue(coordinator.acquire(other.service));
+                coordinator.release(other.service);
+                pending.complete(context.webSocket);
+                verify(context.uiDisplay, never()).finishDssClientSigningSession();
+                verify(context.uiDisplay).finishLocalSigningWithOutcome("signing.local.unknown");
+            } else {
+                receive(context, "{\"type\":\"session_result\",\"sessionId\":\"session-1\",\"correlationId\":\"early-result\",\"status\":\"SUCCEEDED\",\"finalizedIndexes\":[0]}", true);
+                awaitSigning(context.service);
+                assertFalse(coordinator.acquire(other.service));
+                pending.complete(context.webSocket);
+                verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
+                assertTrue(coordinator.acquire(other.service));
+                coordinator.release(other.service);
+                assertEquals("session_result_ack", lastSentMessage(context.webSocket).get("type").getAsString());
+            }
+            verify(context.api, times(1)).sign(any());
+        } finally {
+            pending.complete(context.webSocket);
+            context.service.stop();
+            other.service.stop();
         }
     }
 

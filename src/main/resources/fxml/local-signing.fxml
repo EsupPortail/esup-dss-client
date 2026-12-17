@@ -28,7 +28,7 @@
      <ComboBox fx:id="certificateSelect" maxWidth="Infinity" visible="false" managed="false"/>
     </VBox>
     <VBox fx:id="secretArea" spacing="8">
-     <Label fx:id="secretLabel" text="%password.input" labelFor="${secret}" styleClass="wss-document-name"/>
+     <Label fx:id="secretLabel" text="%password.input" labelFor="${secret}" styleClass="local-signing-section"/>
      <PasswordField fx:id="secret" disable="true" maxWidth="Infinity"/>
      <Label fx:id="pinStatus" wrapText="true" styleClass="wss-secondary"/>
      <Label fx:id="pinError" id="pin-error" wrapText="true" style="-fx-text-fill: #b42318;"/>
