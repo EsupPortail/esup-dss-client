@@ -162,6 +162,21 @@ public class DssClientConnectionManager {
 		listeners.remove(listener);
 	}
 
+	/** Observe only this device until its approval window is hidden. */
+	public void watchApprovalWindow(String deviceId, DssClientPromptWindow dssClientPromptWindow) {
+		Runnable listener = new Runnable() {
+			@Override
+			public void run() {
+				if (getStatus(deviceId) == ConnectionStatus.CONNECTED && listeners.remove(this)) {
+					dssClientPromptWindow.closeApprovalCode();
+				}
+			}
+		};
+		dssClientPromptWindow.setOnApprovalHidden(() -> removeListener(listener));
+		addListener(listener);
+		listener.run();
+	}
+
 	public void stop() {
 		List<DssClientWebSocketService> stoppedServices;
 		synchronized (this) {

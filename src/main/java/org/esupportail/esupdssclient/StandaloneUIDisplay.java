@@ -165,13 +165,8 @@ public class StandaloneUIDisplay implements UIDisplay {
             }
 			stage.setTitle("Esup-DSS-Client");
 			configureDefaultCloseRequest(stage, useBlockingWindow);
-			if (!signingWindow) {
-				stage.sizeToScene();
-			}
 			stage.show();
-			if (!signingWindow) {
-				StageCentering.ensureVisible(stage);
-			}
+			StageCentering.positionOnRightmostScreenRightThird(stage);
 			stage.toFront();
 			StageHelper.getInstance().setTitle("", null);
 		});
@@ -188,6 +183,8 @@ public class StandaloneUIDisplay implements UIDisplay {
         newStage.setOnShowing(event -> {
             if (blockingStage && dssClientSigningSessionActive) {
                 resetSigningWindowGeometry(newStage);
+            } else {
+                StageCentering.positionOnRightmostScreenRightThird(newStage);
             }
         });
 		newStage.setOnShown(new EventHandler<WindowEvent>() {
@@ -196,7 +193,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 				if (blockingStage && dssClientSigningSessionActive) {
 					resetSigningWindowGeometry(newStage);
 				} else {
-					StageCentering.centerOnPointerScreen(newStage);
+					StageCentering.positionOnRightmostScreenRightThird(newStage);
 				}
 			}
 		});

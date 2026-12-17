@@ -138,6 +138,52 @@ public class DssClientAccessibilityTest {
     }
 
     @Test
+    public void associationsFitRightThirdOnFirstOpening() throws Exception {
+        assertAssociationsFitRightThird(List.of(new DssClientAssociation(
+                "https://example.org", "device", "secret", "wss://example.org/dss-client/ws")));
+    }
+
+    @Test
+    public void emptyAssociationsFitRightThirdOnFirstOpening() throws Exception {
+        assertAssociationsFitRightThird(List.of());
+    }
+
+    private void assertAssociationsFitRightThird(List<DssClientAssociation> associations) throws Exception {
+        onFx(() -> {
+            UserPreferences preferences = mock(UserPreferences.class);
+            DssClientConnectionManager manager = mock(DssClientConnectionManager.class);
+            when(preferences.getDssClientAssociations()).thenReturn(associations);
+            when(manager.getStatus("device")).thenReturn(DssClientConnectionManager.ConnectionStatus.CONNECTED);
+            new DssClientSetupDialog(preferences, null, manager).show();
+        });
+        onFx(() -> { });
+        onFx(() -> {
+            javafx.stage.Window window = javafx.stage.Window.getWindows().stream()
+                    .filter(candidate -> candidate.getScene().lookup("#association-add") != null)
+                    .findFirst().get();
+            try {
+                javafx.geometry.Rectangle2D bounds = javafx.stage.Screen.getScreens().stream()
+                        .max(java.util.Comparator.comparingDouble(screen -> screen.getBounds().getMaxX()))
+                        .get().getVisualBounds();
+                assertEquals(bounds.getMaxX() - bounds.getWidth() / 3, window.getX(), 1.0);
+                assertEquals(bounds.getWidth() / 3, window.getWidth(), 1.0);
+                assertEquals(bounds.getHeight(), window.getHeight(), 1.0);
+                window.getScene().getRoot().applyCss();
+                window.getScene().getRoot().layout();
+                Node action = window.getScene().lookup("#association-add");
+                if (!associations.isEmpty()) {
+                    action = window.getScene().lookup("#association-dissociate-device");
+                }
+                javafx.geometry.Bounds actionBounds = action.localToScene(action.getBoundsInLocal());
+                assertTrue(actionBounds.getMinX() >= 0);
+                assertTrue(actionBounds.getMaxX() <= window.getScene().getWidth());
+            } finally {
+                window.hide();
+            }
+        });
+    }
+
+    @Test
     public void repeatedUpdatesKeepControlsAndStatusChangesRestoreFocusedAction() throws Exception {
         onFx(() -> {
             UserPreferences preferences = mock(UserPreferences.class);

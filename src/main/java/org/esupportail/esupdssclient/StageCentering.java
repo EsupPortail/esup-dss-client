@@ -22,17 +22,21 @@ public final class StageCentering {
 
 	/** Positions a window in the right third of the rightmost screen, excluding taskbars. */
 	public static void positionOnRightmostScreenRightThird(Window stage) {
+		Rectangle2D bounds = rightmostScreenVisualBounds();
+		stage.setX(bounds.getMaxX() - bounds.getWidth() / 3);
+		stage.setY(bounds.getMinY());
+		stage.setWidth(bounds.getWidth() / 3);
+		stage.setHeight(bounds.getHeight());
+	}
+
+	public static Rectangle2D rightmostScreenVisualBounds() {
 		Screen rightmostScreen = Screen.getPrimary();
 		for (Screen screen : Screen.getScreens()) {
 			if (screen.getBounds().getMaxX() > rightmostScreen.getBounds().getMaxX()) {
 				rightmostScreen = screen;
 			}
 		}
-		Rectangle2D bounds = rightmostScreen.getVisualBounds();
-		stage.setX(bounds.getMaxX() - bounds.getWidth() / 3);
-		stage.setY(bounds.getMinY());
-		stage.setWidth(bounds.getWidth() / 3);
-		stage.setHeight(bounds.getHeight());
+		return rightmostScreen.getVisualBounds();
 	}
 
 	public static void centerOnPointerScreen(Window stage) {

@@ -19,6 +19,8 @@ import org.esupportail.esupdssclient.StageCentering;
 public class DssClientPromptWindow {
 
 	private Stage stage;
+	private Runnable onApprovalHidden;
+	private boolean approvalCodeVisible;
     private javafx.stage.Window owner;
 
     public void setOwner(javafx.stage.Window owner) {
@@ -46,9 +48,31 @@ public class DssClientPromptWindow {
 		});
 	}
 
+	public void setOnApprovalHidden(Runnable onApprovalHidden) {
+		this.onApprovalHidden = onApprovalHidden;
+	}
+
+	public void closeApprovalCode() {
+		Platform.runLater(() -> {
+			if (approvalCodeVisible && stage != null) {
+				stage.hide();
+			}
+		});
+	}
+
 	public void showApprovalCode(String title, String message, String code, String details) {
 		Platform.runLater(() -> {
 			ensureStage();
+			approvalCodeVisible = true;
+			stage.setOnHidden(event -> {
+				approvalCodeVisible = false;
+				stage = null;
+				Runnable callback = onApprovalHidden;
+				onApprovalHidden = null;
+				if (callback != null) {
+					callback.run();
+				}
+			});
 			VBox root = baseRoot(title);
 			Label messageLabel = new Label(message);
 			messageLabel.setWrapText(true);
@@ -101,7 +125,7 @@ public class DssClientPromptWindow {
             if (owner != null) stage.initOwner(owner);
 			stage.setTitle("Esup-DSS-Client");
 			stage.setAlwaysOnTop(true);
-			stage.setOnShown(event -> StageCentering.centerOnPointerScreen(stage));
+			stage.setOnShown(event -> StageCentering.positionOnRightmostScreenRightThird(stage));
 		}
 	}
 
@@ -132,10 +156,10 @@ public class DssClientPromptWindow {
 			scene.setRoot(root);
 		}
 		stage.setTitle("Esup-DSS-Client");
-		stage.sizeToScene();
+		StageCentering.positionOnRightmostScreenRightThird(stage);
 		stage.show();
         AccessKitWindow.attach(stage);
-		StageCentering.ensureVisible(stage);
+		StageCentering.positionOnRightmostScreenRightThird(stage);
 		stage.toFront();
 	}
 }

@@ -67,6 +67,7 @@ public class SystrayFallbackWindow {
 		final Scene scene = new Scene(createRoot(stage, api, operationFactory, prefs, dssClientConnectionManager), 640, 480);
 		scene.getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toString());
 		stage.setScene(scene);
+		stage.setOnShown(event -> StageCentering.positionOnRightmostScreenRightThird(stage));
 		stage.show();
 		stage.toFront();
 	}

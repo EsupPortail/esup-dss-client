@@ -16,6 +16,59 @@ import static org.mockito.Mockito.*;
 
 public class DssClientConnectionManagerTest {
 	@Test
+	public void closesOnlyAuthenticatedAssociationAndOnlyOnce() throws Exception {
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, mock(UserPreferences.class), null);
+		services(manager).put("device", mock(DssClientWebSocketService.class));
+		services(manager).put("other", mock(DssClientWebSocketService.class));
+		DssClientPromptWindow first = mock(DssClientPromptWindow.class);
+		DssClientPromptWindow other = mock(DssClientPromptWindow.class);
+		manager.watchApprovalWindow("device", first);
+		manager.watchApprovalWindow("other", other);
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.CONNECTED);
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.CONNECTED);
+		verify(first, times(1)).closeApprovalCode();
+		verify(other, never()).closeApprovalCode();
+	}
+
+	@Test
+	public void ignoresWindowAlreadyHidden() throws Exception {
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, mock(UserPreferences.class), null);
+		services(manager).put("device", mock(DssClientWebSocketService.class));
+		DssClientPromptWindow window = mock(DssClientPromptWindow.class);
+		org.mockito.ArgumentCaptor<Runnable> hidden = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+		manager.watchApprovalWindow("device", window);
+		verify(window).setOnApprovalHidden(hidden.capture());
+		hidden.getValue().run();
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.CONNECTED);
+		verify(window, never()).closeApprovalCode();
+	}
+
+	@Test
+	public void closesAfterReconnectionAndHandlesAuthenticationBeforeRegistration() throws Exception {
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, mock(UserPreferences.class), null);
+		services(manager).put("device", mock(DssClientWebSocketService.class));
+		DssClientPromptWindow window = mock(DssClientPromptWindow.class);
+		manager.watchApprovalWindow("device", window);
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL);
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.CONNECTING);
+		verify(window, never()).closeApprovalCode();
+		updateStatus(manager, "device", DssClientConnectionManager.ConnectionStatus.CONNECTED);
+		verify(window).closeApprovalCode();
+		DssClientPromptWindow lateWindow = mock(DssClientPromptWindow.class);
+		manager.watchApprovalWindow("device", lateWindow);
+		verify(lateWindow).closeApprovalCode();
+	}
+
+	private void updateStatus(DssClientConnectionManager manager, String deviceId,
+			DssClientConnectionManager.ConnectionStatus status) throws Exception {
+		java.lang.reflect.Method method = DssClientConnectionManager.class.getDeclaredMethod(
+				"updateStatus", String.class, DssClientConnectionManager.ConnectionStatus.class);
+		method.setAccessible(true);
+		method.invoke(manager, deviceId, status);
+	}
+
+	@Test
 	@SuppressWarnings("unchecked")
 	public void trayIsConnectedOnlyWhileAtLeastOneAssociationIsAuthenticated() throws Exception {
 		DssClientConnectionManager manager = new DssClientConnectionManager(null, mock(UserPreferences.class), null);

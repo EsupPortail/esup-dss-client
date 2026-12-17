@@ -5,6 +5,8 @@ import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Alert;
@@ -15,8 +17,8 @@ import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.esupportail.esupdssclient.UserPreferences;
 import org.esupportail.esupdssclient.StageCentering;
@@ -29,9 +31,6 @@ import java.util.concurrent.CompletableFuture;
 
 public class DssClientSetupDialog {
 	private static final Logger logger = LoggerFactory.getLogger(DssClientSetupDialog.class);
-
-	private static final double DIALOG_WIDTH = 700;
-	private static final double DIALOG_HEIGHT = 500;
 
 	private static boolean showing;
     private static final ButtonType CLOSE = new ButtonType(I18n.text("button.close"), ButtonBar.ButtonData.CANCEL_CLOSE);
@@ -77,8 +76,8 @@ public class DssClientSetupDialog {
 		associationList.setFitToWidth(true);
         associationList.setAccessibleText(I18n.text("associations.title"));
         associationList.setFocusTraversable(false);
-		associationList.setPrefViewportHeight(256);
-		associationList.setMaxHeight(360);
+		associationList.setPrefViewportHeight(440);
+		associationList.setMaxHeight(600);
 		associationList.setStyle("-fx-background-color: transparent; -fx-background: transparent;");
 		Button addAssociation = new Button(I18n.text("associations.add"));
 		addAssociation.getStyleClass().add("btn-primary");
@@ -101,7 +100,7 @@ public class DssClientSetupDialog {
                 });
 			});
 		});
-		HBox associationActions = new HBox(10, addAssociation, refreshAssociations);
+		FlowPane associationActions = new FlowPane(10, 10, addAssociation, refreshAssociations);
 		associationActions.setAlignment(Pos.CENTER_LEFT);
 
 		VBox content = new VBox(14, introduction, associationList, associationActions);
@@ -116,7 +115,8 @@ public class DssClientSetupDialog {
             AccessKitWindow.attach(dialog.getDialogPane().getScene().getWindow());
 			refreshAssociationRows(associationRows);
             addAssociation.requestFocus();
-			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
+			Platform.runLater(() -> StageCentering.positionOnRightmostScreenRightThird(
+                    dialog.getDialogPane().getScene().getWindow()));
 		});
 
 		try {
@@ -143,6 +143,7 @@ public class DssClientSetupDialog {
         associationRows.getChildren().clear();
 		if (associations.isEmpty()) {
 			Label welcome = new Label(I18n.text("associations.welcome"));
+            welcome.setWrapText(true);
 			welcome.getStyleClass().add("ui-heading");
 			Label explanation = new Label(I18n.text("associations.empty"));
 			explanation.setWrapText(true);
@@ -196,7 +197,6 @@ public class DssClientSetupDialog {
 				approvalCode.setOnMouseClicked(event -> approvalCode.selectAll());
 				description.getChildren().addAll(approvalCodeLabel, approvalCode);
 			}
-			HBox.setHgrow(description, Priority.ALWAYS);
 
 			Button dissociate = new Button(I18n.text("association.dissociate"));
 			dissociate.getStyleClass().add("btn-danger");
@@ -214,7 +214,7 @@ public class DssClientSetupDialog {
 				description.getChildren().add(forget);
 			}
 
-			HBox row = new HBox(12, description, dissociate);
+			VBox row = new VBox(12, description, dissociate);
 			row.setAlignment(Pos.CENTER_LEFT);
 			row.setPadding(new Insets(10));
 			row.getStyleClass().addAll("wss-document-card", "ui-card");
@@ -254,7 +254,11 @@ public class DssClientSetupDialog {
 				I18n.text("association.dissociate.message", association.getAssociatedUrl()),
 				dissociate, CANCEL);
 		confirmation.initOwner(owner);
-        confirmation.setOnShown(event -> AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow()));
+        confirmation.setOnShown(event -> {
+            AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow());
+            Platform.runLater(() -> StageCentering.positionOnRightmostScreenRightThird(
+                    confirmation.getDialogPane().getScene().getWindow()));
+        });
         confirmation.setTitle("Esup-DSS-Client");
 		confirmation.setHeaderText(I18n.text("association.dissociate.title"));
 		confirmation.setGraphic(null);
@@ -272,7 +276,11 @@ public class DssClientSetupDialog {
 				I18n.text("association.forget.message", association.getAssociatedUrl()),
 				forget, CANCEL);
 		confirmation.initOwner(owner);
-        confirmation.setOnShown(event -> AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow()));
+        confirmation.setOnShown(event -> {
+            AccessKitWindow.attach(confirmation.getDialogPane().getScene().getWindow());
+            Platform.runLater(() -> StageCentering.positionOnRightmostScreenRightThird(
+                    confirmation.getDialogPane().getScene().getWindow()));
+        });
         confirmation.setTitle("Esup-DSS-Client");
 		confirmation.setHeaderText(I18n.text("association.forget.title"));
 		confirmation.setGraphic(null);
@@ -332,7 +340,8 @@ public class DssClientSetupDialog {
 		dialog.setResultConverter(button -> button == OK ? pairingUrlField.getText() : null);
 		dialog.setOnShown(event -> {
             AccessKitWindow.attach(dialog.getDialogPane().getScene().getWindow());
-			StageCentering.centerOnPointerScreen(dialog.getDialogPane().getScene().getWindow());
+			Platform.runLater(() -> StageCentering.positionOnRightmostScreenRightThird(
+                    dialog.getDialogPane().getScene().getWindow()));
 			pairingUrlField.requestFocus();
 		});
 		Optional<String> pairingUrl = dialog.showAndWait().filter(text -> !text.isBlank());
@@ -341,8 +350,14 @@ public class DssClientSetupDialog {
 
 	private void fixDialogSize(Dialog<?> dialog) {
 		dialog.setResizable(true);
-		dialog.getDialogPane().setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT);
-		dialog.getDialogPane().setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT);
+		javafx.geometry.Rectangle2D bounds = StageCentering.rightmostScreenVisualBounds();
+		dialog.getDialogPane().setPrefSize(bounds.getWidth() / 3, bounds.getHeight());
+        Window window = dialog.getDialogPane().getScene().getWindow();
+        window.addEventHandler(WindowEvent.WINDOW_SHOWING,
+                event -> StageCentering.positionOnRightmostScreenRightThird(window));
+        window.addEventHandler(WindowEvent.WINDOW_SHOWN,
+                event -> StageCentering.positionOnRightmostScreenRightThird(window));
+		dialog.getDialogPane().setMinSize(0, 0);
 	}
 
 	private void pair(String pairingUrl) {
@@ -351,13 +366,17 @@ public class DssClientSetupDialog {
 				DssClientPairingService pairingService = new DssClientPairingService(preferences,
 						appConfig.getApplicationVersion());
 				DssClientPairingService.PairingResponse response = pairingService.pair(pairingUrl);
-				connectionManager.refreshConnections();
 				String warning = pairingUrl.trim().toLowerCase().startsWith("http://")
 						? I18n.text("association.http.warning")
 						: "";
-				promptWindow.showApprovalCode(I18n.text("association.approval.title"),
-						I18n.text("association.approval.message"),
-						response.getApprovalCode(), I18n.text("association.device", response.getDeviceId()) + warning);
+				DssClientPromptWindow approvalWindow = new DssClientPromptWindow();
+				Platform.runLater(() -> {
+					approvalWindow.showApprovalCode(I18n.text("association.approval.title"),
+							I18n.text("association.approval.message"),
+							response.getApprovalCode(), I18n.text("association.device", response.getDeviceId()) + warning);
+					connectionManager.watchApprovalWindow(response.getDeviceId(), approvalWindow);
+				});
+				connectionManager.refreshConnections();
 			} catch (Exception e) {
 				promptWindow.showInformation(I18n.text("association.failure.title"), e.getMessage());
 			}

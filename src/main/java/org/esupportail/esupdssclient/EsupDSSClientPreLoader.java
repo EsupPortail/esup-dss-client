@@ -70,6 +70,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 			alert.setTitle("Esup-DSS-Client");
 			alert.setHeaderText(preloaderMessage.getHeaderText());
 			alert.setContentText(preloaderMessage.getContentText());
+			alert.setOnShown(event -> StageCentering.positionOnRightmostScreenRightThird(alert.getDialogPane().getScene().getWindow()));
 			alert.showAndWait();
 		} else {
 			logger.error("Unknown preloader notification class: " + info.getClass().getName());
@@ -124,6 +125,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 		alert.setHeaderText(MessageFormat.format(resourceBundle.getString("preloader.error.occurred"), getConfig().getApplicationName()));
 		alert.setContentText(resourceBundle.getString("contact.application.provider"));
 		
+		alert.setOnShown(event -> StageCentering.positionOnRightmostScreenRightThird(alert.getDialogPane().getScene().getWindow()));
 		alert.showAndWait();
 		return true;
 	}
