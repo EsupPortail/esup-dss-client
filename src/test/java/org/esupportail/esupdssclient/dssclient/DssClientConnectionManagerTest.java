@@ -37,6 +37,77 @@ public class DssClientConnectionManagerTest {
 		assertFalse(manager.hasConnectedAssociation());
 	}
 
+	@Test
+	public void refreshAndStopCallServicesAndListenersOutsideManagerLock() throws Exception {
+		UserPreferences preferences = mock(UserPreferences.class);
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, preferences, null);
+		DssClientWebSocketService service = mock(DssClientWebSocketService.class);
+		services(manager).put(association.getDeviceId(), service);
+		when(preferences.getDssClientAssociations()).thenReturn(java.util.List.of(association));
+		doAnswer(invocation -> {
+			assertFalse("connect must not hold the manager lock", Thread.holdsLock(manager));
+			return null;
+		}).when(service).connect();
+		doAnswer(invocation -> {
+			assertFalse("stop must not hold the manager lock", Thread.holdsLock(manager));
+			assertTrue(services(manager).isEmpty());
+			return null;
+		}).when(service).stop();
+		manager.addListener(() -> assertFalse("listener must not hold the manager lock", Thread.holdsLock(manager)));
+
+		manager.startIfConfigured();
+		manager.stop();
+
+		verify(service).connect();
+		verify(service).stop();
+	}
+
+	@Test
+	public void refreshStopsRemovedServiceOutsideManagerLock() throws Exception {
+		UserPreferences preferences = mock(UserPreferences.class);
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, preferences, null);
+		DssClientWebSocketService service = mock(DssClientWebSocketService.class);
+		services(manager).put(association.getDeviceId(), service);
+		when(preferences.getDssClientAssociations()).thenReturn(java.util.List.of());
+		doAnswer(invocation -> {
+			assertFalse(Thread.holdsLock(manager));
+			assertTrue(services(manager).isEmpty());
+			return null;
+		}).when(service).stop();
+
+		manager.refreshConnections();
+
+		verify(service).stop();
+		verify(service, never()).connect();
+	}
+
+	@Test
+	public void statusCallbackNotifiesOutsideManagerLock() throws Exception {
+		DssClientConnectionManager manager = new DssClientConnectionManager(null, mock(UserPreferences.class), null);
+		services(manager).put(association.getDeviceId(), mock(DssClientWebSocketService.class));
+		Runnable listener = mock(Runnable.class);
+		doAnswer(invocation -> {
+			assertFalse(Thread.holdsLock(manager));
+			assertTrue(manager.hasConnectedAssociation());
+			return null;
+		}).when(listener).run();
+		manager.addListener(listener);
+		java.lang.reflect.Method method = DssClientConnectionManager.class.getDeclaredMethod(
+				"updateStatus", String.class, DssClientConnectionManager.ConnectionStatus.class);
+		method.setAccessible(true);
+
+		method.invoke(manager, association.getDeviceId(), DssClientConnectionManager.ConnectionStatus.CONNECTED);
+
+		verify(listener).run();
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, DssClientWebSocketService> services(DssClientConnectionManager manager) throws Exception {
+		Field field = DssClientConnectionManager.class.getDeclaredField("services");
+		field.setAccessible(true);
+		return (Map<String, DssClientWebSocketService>) field.get(manager);
+	}
+
 	private final DssClientAssociation association = new DssClientAssociation(
 			"https://signature.example.org", "device", "secret", "wss://signature.example.org/dss-client/ws");
 
@@ -58,6 +129,7 @@ public class DssClientConnectionManagerTest {
 		DssClientConnectionManager manager = new DssClientConnectionManager(api, preferences, null);
 		CountDownLatch failed = new CountDownLatch(1);
 		manager.addListener(() -> {
+			assertFalse(Thread.holdsLock(manager));
 			if (manager.getStatus(association.getDeviceId()) == DssClientConnectionManager.ConnectionStatus.REVOCATION_FAILED) {
 				failed.countDown();
 			}

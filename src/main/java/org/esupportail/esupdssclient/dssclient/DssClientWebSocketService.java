@@ -22,7 +22,10 @@ import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -41,6 +44,10 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	static final int MAX_DATA_TO_SIGN_BYTES = 64 * 1024;
 	static final int MAX_BATCH_BYTES = 1024 * 1024;
 	private static final long MAX_RECONNECT_DELAY_SECONDS = 300;
+    static final Duration CONNECTION_TIMEOUT = Duration.ofSeconds(20);
+    static final long AUTHENTICATION_TIMEOUT_SECONDS = 15;
+    static final long SEND_TIMEOUT_SECONDS = 30;
+    static final long PONG_TIMEOUT_SECONDS = 15;
 
 	private final EsupDSSClientAPI api;
 	private final DssClientAssociation association;
@@ -67,8 +74,13 @@ public class DssClientWebSocketService implements WebSocket.Listener {
     private volatile boolean openingKeystores;
     private CompletableFuture<WebSocket> sending = CompletableFuture.completedFuture(null);
 	private volatile ScheduledFuture<?> heartbeat;
+    private ScheduledFuture<?> authenticationTimeout;
+    private ScheduledFuture<?> pongTimeout;
+    private byte[] pendingPing;
 	private volatile ScheduledFuture<?> reconnect;
 	private final StringBuilder incomingText = new StringBuilder();
+    private int incomingBytes;
+    private boolean incomingHighSurrogate;
 	private volatile SigningSession activeSession;
     private final LocalSigningProtocol localSigningProtocol = new LocalSigningProtocol();
     private volatile boolean localSigningNegotiated;
@@ -119,22 +131,32 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			statusListener.accept(DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
 			return;
 		}
-		HttpClient.newHttpClient().newWebSocketBuilder()
-				.header("Origin", originFor(websocketUri))
-				.header("User-Agent", "Esup-DSS-Client/" + api.getAppConfig().getApplicationVersion())
-				.buildAsync(websocketUri, this)
-				.whenComplete((socket, error) -> {
-					connecting = false;
-					if (error != null) {
-						handleConnectionFailure(error);
-						scheduleReconnect();
-					} else if (stopped) {
-						socket.sendClose(WebSocket.NORMAL_CLOSURE, "shutdown");
-					} else {
-						logger.info("DSS client WebSocket build completed for device {}", maskDeviceId(association.getDeviceId()));
-					}
-				});
+		try {
+            newWebSocketBuilder()
+                    .connectTimeout(CONNECTION_TIMEOUT)
+                    .header("Origin", originFor(websocketUri))
+                    .header("User-Agent", "Esup-DSS-Client/" + api.getAppConfig().getApplicationVersion())
+                    .buildAsync(websocketUri, this)
+                    .whenComplete((socket, error) -> {
+                        synchronized (this) {
+                            connecting = false;
+                            if (stopped) {
+                                if (socket != null) { socket.abort(); }
+                            } else if (error != null) {
+                                handleConnectionFailure(error);
+                            } else {
+                                logger.info("DSS client WebSocket build completed for device {}", maskDeviceId(association.getDeviceId()));
+                            }
+                        }
+                    });
+        } catch (RuntimeException exception) {
+            handleConnectionFailure(exception);
+        }
 	}
+
+    WebSocket.Builder newWebSocketBuilder() {
+        return HttpClient.newBuilder().connectTimeout(CONNECTION_TIMEOUT).build().newWebSocketBuilder();
+    }
 
 	private String originFor(URI websocketUri) {
 		String scheme = "wss".equalsIgnoreCase(websocketUri.getScheme()) ? "https" : "http";
@@ -150,7 +172,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			return;
 		}
 		connectionFailureStatus = logConnectionFailure(error);
-		statusListener.accept(connectionFailureStatus);
+        handleDisconnection(webSocket);
 		// Connection failures stay silent; diagnostics are available in the association dialog and logs.
 
 	}
@@ -186,6 +208,8 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	public synchronized void stop() {
 		stopped = true;
 		connecting = false;
+        cancelAuthenticationTimeout();
+        cancelPing();
 		if (heartbeat != null) {
 			heartbeat.cancel(true);
 			heartbeat = null;
@@ -196,9 +220,9 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 		WebSocket socket = webSocket;
 		webSocket = null;
-		incomingText.setLength(0);
+		clearIncomingText();
 		if (socket != null) {
-			socket.sendClose(WebSocket.NORMAL_CLOSURE, "shutdown");
+			socket.abort();
 		}
 		abortActiveSession();
 		scheduler.shutdownNow();
@@ -210,21 +234,30 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	@Override
 	public synchronized void onOpen(WebSocket webSocket) {
 		if (stopped) {
-			webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "shutdown");
+			webSocket.abort();
 			return;
 		}
 		this.webSocket = webSocket;
         sending = CompletableFuture.completedFuture(null);
 		connectionFailureStatus = null;
-		incomingText.setLength(0);
+		clearIncomingText();
 		authenticated = false;
         localSigningNegotiated = false;
 		logger.info("DSS client WebSocket opened for device {}", maskDeviceId(association.getDeviceId()));
 		statusListener.accept(pendingApproval
 				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
 				: DssClientConnectionManager.ConnectionStatus.CONNECTING);
-		sendHello(webSocket);
-		startHeartbeat();
+        cancelAuthenticationTimeout();
+        cancelPing();
+        authenticationTimeout = scheduler.schedule(() -> {
+            synchronized (this) {
+                if (this.webSocket == webSocket && authenticationTimeout != null && !authenticated) {
+                    onError(webSocket, new TimeoutException("DSS client authentication timed out"));
+                }
+            }
+        }, AUTHENTICATION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+		sendHello();
+        if (this.webSocket == webSocket) { startHeartbeat(); }
 		WebSocket.Listener.super.onOpen(webSocket);
 	}
 
@@ -235,25 +268,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			return CompletableFuture.completedFuture(null);
 		}
 		try {
-			if (incomingText.length() + data.length() > MAX_MESSAGE_CHARS) {
-                incomingText.setLength(0);
+            if (!appendIncomingText(data)) {
+                clearIncomingText();
                 webSocket.sendClose(1009, "message too large");
                 return CompletableFuture.completedFuture(null);
             }
-            incomingText.append(data);
-			if (incomingText.length() > MAX_MESSAGE_CHARS
-                    || incomingText.toString().getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
-				incomingText.setLength(0);
-				webSocket.sendClose(1009, "message too large");
-				return CompletableFuture.completedFuture(null);
-			}
 			if (last) {
 				String payload = incomingText.toString();
-				incomingText.setLength(0);
-				if (payload.getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
-                    webSocket.sendClose(1009, "message too large");
-                    return CompletableFuture.completedFuture(null);
-                }
+                clearIncomingText();
                 JsonObject message = LocalSigningProtocol.parse(payload);
 				handleMessage(message);
 			}
@@ -266,28 +288,36 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		return CompletableFuture.completedFuture(null);
 	}
 
+    private void clearIncomingText() {
+        incomingText.setLength(0);
+        incomingBytes = 0;
+        incomingHighSurrogate = false;
+    }
+
+    private boolean appendIncomingText(CharSequence data) {
+        if (data.length() > MAX_MESSAGE_CHARS - incomingText.length()) { return false; }
+        for (int index = 0; index < data.length(); index++) {
+            char character = data.charAt(index);
+            if (incomingHighSurrogate && Character.isLowSurrogate(character)) {
+                incomingBytes += 3; // Replace the provisional one-byte high surrogate with a four-byte pair.
+                incomingHighSurrogate = false;
+            } else {
+                incomingHighSurrogate = Character.isHighSurrogate(character);
+                if (Character.isSurrogate(character) || character <= 0x7f) { incomingBytes++; }
+                else if (character <= 0x7ff) { incomingBytes += 2; }
+                else { incomingBytes += 3; }
+            }
+            if (incomingBytes > LocalSigningProtocol.MAX_BYTES) { return false; }
+        }
+        incomingText.append(data);
+        return true;
+    }
+
 	@Override
 	public synchronized CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
 		logger.warn("DSS client WebSocket closed for device {}: status={} reason={}",
 				maskDeviceId(association.getDeviceId()), statusCode, reason);
-		if (this.webSocket != webSocket) {
-			return CompletableFuture.completedFuture(null);
-		}
-		this.webSocket = null;
-		incomingText.setLength(0);
-		authenticated = false;
-        localSigningNegotiated = false;
-		statusListener.accept(pendingApproval
-				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
-				: DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
-		abortActiveSession();
-		if (heartbeat != null) {
-			heartbeat.cancel(true);
-			heartbeat = null;
-		}
-		if (!stopped) {
-			scheduleReconnect();
-		}
+		handleDisconnection(webSocket);
 		return CompletableFuture.completedFuture(null);
 	}
 
@@ -295,16 +325,23 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	public synchronized void onError(WebSocket webSocket, Throwable error) {
 		logger.warn("DSS client WebSocket error for device {}: {}",
 				maskDeviceId(association.getDeviceId()), error.getMessage(), error);
+		handleDisconnection(webSocket);
+	}
+
+	private void handleDisconnection(WebSocket webSocket) {
 		if (this.webSocket != webSocket) {
 			return;
 		}
 		this.webSocket = null;
-		incomingText.setLength(0);
+        connecting = false;
+        cancelAuthenticationTimeout();
+		clearIncomingText();
 		authenticated = false;
-        localSigningNegotiated = false;
-		statusListener.accept(pendingApproval
+		localSigningNegotiated = false;
+		statusListener.accept(connectionFailureStatus != null ? connectionFailureStatus : pendingApproval
 				? DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL
 				: DssClientConnectionManager.ConnectionStatus.DISCONNECTED);
+        if (webSocket != null) { webSocket.abort(); }
 		abortActiveSession();
 		if (heartbeat != null) {
 			heartbeat.cancel(true);
@@ -315,7 +352,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		}
 	}
 
-	private void sendHello(WebSocket socket) {
+    private void cancelAuthenticationTimeout() {
+        if (authenticationTimeout != null) {
+            authenticationTimeout.cancel(false);
+            authenticationTimeout = null;
+        }
+    }
+
+	private void sendHello() {
 		String timestamp = Instant.now().toString();
 		String nonce = nonce();
 		String deviceId = association.getDeviceId();
@@ -326,7 +370,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		hello.put("nonce", nonce);
 		hello.put("signature", helloSignature(association.getSecret(), deviceId, timestamp, nonce));
 		logger.info("Sending DSS client hello for device {} at {}", maskDeviceId(deviceId), timestamp);
-		socket.sendText(gson.toJson(hello), true).whenComplete((ignored, error) -> {
+		send(hello).whenComplete((ignored, error) -> {
 			if (error != null) {
 				logger.warn("Unable to send DSS client hello for device {}: {}", maskDeviceId(deviceId), error.getMessage(), error);
 			} else {
@@ -339,9 +383,50 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 		if (heartbeat != null) {
 			heartbeat.cancel(true);
 		}
-		heartbeat = scheduler.scheduleAtFixedRate(() -> send(Map.of("type", "heartbeat")), 30, 30, TimeUnit.SECONDS);
+		heartbeat = scheduler.scheduleAtFixedRate(this::heartbeatTick, 30, 30, TimeUnit.SECONDS);
 		logger.debug("DSS client heartbeat scheduled.");
 	}
+
+    private synchronized void heartbeatTick() {
+        WebSocket socket = webSocket;
+        if (stopped || socket == null || pendingPing != null) { return; }
+        send(Map.of("type", "heartbeat"));
+        if (webSocket != socket) { return; }
+        byte[] challenge = new byte[16];
+        secureRandom.nextBytes(challenge);
+        pendingPing = challenge;
+        pongTimeout = scheduler.schedule(() -> {
+            synchronized (this) {
+                if (webSocket == socket && pendingPing == challenge) {
+                    onError(socket, new TimeoutException("DSS client WebSocket pong timed out"));
+                }
+            }
+        }, PONG_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        try {
+            socket.sendPing(ByteBuffer.wrap(challenge)).whenComplete((ignored, failure) -> {
+                if (failure != null) { onError(socket, failure); }
+            });
+        } catch (RuntimeException exception) { onError(socket, exception); }
+    }
+
+    @Override
+    public synchronized CompletionStage<?> onPong(WebSocket socket, ByteBuffer message) {
+        if (webSocket == socket && pendingPing != null && message.remaining() == pendingPing.length) {
+            byte[] reply = new byte[message.remaining()];
+            message.duplicate().get(reply);
+            if (Arrays.equals(pendingPing, reply)) { cancelPing(); }
+        }
+        socket.request(1);
+        return CompletableFuture.completedFuture(null);
+    }
+
+    private void cancelPing() {
+        pendingPing = null;
+        if (pongTimeout != null) {
+            pongTimeout.cancel(false);
+            pongTimeout = null;
+        }
+    }
 
 	private synchronized void scheduleReconnect() {
 		if (stopped || scheduler.isShutdown() || reconnect != null && !reconnect.isDone()) {
@@ -386,15 +471,16 @@ public class DssClientWebSocketService implements WebSocket.Listener {
                     || System.nanoTime() - authenticatedNanos > TimeUnit.SECONDS.toNanos(5)) { return true; }
             LocalSigningProtocol.Command previous = localSigningProtocol.find(correlationId);
             if (previous != null) {
-                if (!previous.request.equals(message)) {
+                JsonObject cachedResponse = previous.response();
+                if (!previous.matches(message)) {
                     sendError(correlationId, "command.replay_conflict");
-                } else if (previous.response != null) {
-                    com.google.gson.JsonArray accepted = previous.response.getAsJsonArray("extensions");
+                } else if (cachedResponse != null) {
+                    com.google.gson.JsonArray accepted = cachedResponse.getAsJsonArray("extensions");
                     if (accepted != null) {
                         localSigningNegotiated = accepted.contains(new com.google.gson.JsonPrimitive(LocalSigningProtocol.EXTENSION));
                         negotiationClosed = true;
                     }
-                    send(previous.response);
+                    send(cachedResponse);
                 }
                 return true;
             }
@@ -430,11 +516,12 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         String sessionId = getString(message, "sessionId");
         LocalSigningProtocol.Command previous = localSigningProtocol.find(correlationId);
         if (previous != null) {
-            if (!previous.request.equals(message)) {
+            JsonObject cachedResponse = previous.response();
+            if (!previous.matches(message)) {
                 sendError(correlationId, "command.replay_conflict", null, sessionId);
             } else if (previous.abandoned && !"session_result".equals(type)) {
                 sendError(correlationId, "session.invalid", null, sessionId);
-            } else if (previous.response != null) { send(previous.response); }
+            } else if (cachedResponse != null) { send(cachedResponse); }
             return true;
         }
         if (sessionId != null && localSigningProtocol.terminated(sessionId)
@@ -478,12 +565,21 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         }
     }
 
-    private void requireTimestamp(JsonObject message, String field) {
+    private static long requireTimestamp(JsonObject message, String field) {
         JsonElement value = message.get(field);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
             throw new IllegalArgumentException("Invalid timestamp");
         }
-        value.getAsBigDecimal().longValueExact();
+        return value.getAsBigDecimal().longValueExact();
+    }
+
+    static long requestDurationMillis(JsonObject message, boolean allowZero) {
+        long duration = Math.subtractExact(requireTimestamp(message, "deadlineEpochMs"),
+                requireTimestamp(message, "serverTimeEpochMs"));
+        if (duration < 0 || !allowZero && duration == 0 || duration > TimeUnit.MINUTES.toMillis(5)) {
+            throw new IllegalArgumentException("Invalid deadline");
+        }
+        return duration;
     }
 
     private void rememberResponse(String json) {
@@ -531,8 +627,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
             return;
         }
         try {
-            long duration = Math.subtractExact(message.get("deadlineEpochMs").getAsLong(), message.get("serverTimeEpochMs").getAsLong());
-            if (duration <= 0 || duration > 300_000) { throw new IllegalArgumentException(); }
+            long duration = requestDurationMillis(message, false);
             addingPkcs12 = correlationId;
             addingTimeout = scheduler.schedule(() -> expirePkcs12Add(correlationId), duration, TimeUnit.MILLISECONDS);
             signingExecutor.execute(() -> {
@@ -596,10 +691,14 @@ public class DssClientWebSocketService implements WebSocket.Listener {
     }
 
     private void finishPkcs12Add() {
+        if (addingPkcs12 == null) { return; }
         addingPkcs12 = null;
-        if (addingTimeout != null) { addingTimeout.cancel(false); }
-        uiDisplay.finishDssClientSigningSession();
-        signingCoordinator.release(this);
+        cleaningSession = true;
+        if (addingTimeout != null) {
+            addingTimeout.cancel(false);
+            addingTimeout = null;
+        }
+        releaseAfterCleanup(uiDisplay.finishDssClientSigningSession(), () -> { });
     }
 
     private synchronized void receiveSessionResult(JsonObject message) {
@@ -701,13 +800,16 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			pendingApproval = false;
 			logger.info("DSS client authentication refused for {} (association pending or credentials invalid).",
 					association.getAssociatedUrl());
+            handleDisconnection(webSocket);
 			break;
 		case "association_pending":
+            cancelAuthenticationTimeout();
 			pendingApproval = true;
 			statusListener.accept(DssClientConnectionManager.ConnectionStatus.WAITING_APPROVAL);
 			logger.info("DSS client association is waiting for approval on {}.", association.getAssociatedUrl());
 			break;
 		case "authenticated":
+            cancelAuthenticationTimeout();
 			pendingApproval = false;
 			authenticated = true;
             authenticatedNanos = System.nanoTime();
@@ -1094,11 +1196,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
     }
 
 	private void startRequestDeadline(SigningSession session, JsonObject message, long receivedNanos) {
-		long duration = Math.subtractExact(message.get("deadlineEpochMs").getAsLong(),
-				message.get("serverTimeEpochMs").getAsLong());
-		if (duration < 0 || duration > TimeUnit.MINUTES.toMillis(5)) {
-			throw new IllegalArgumentException("Échéance invalide");
-		}
+		long duration = requestDurationMillis(message, true);
 		if (session.timeout != null) {
 			session.timeout.cancel(false);
 		}
@@ -1127,42 +1225,41 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 
     private synchronized void finishWssUiFlow() {
         SigningSession session = activeSession;
+        if (session == null) { return; }
         activeSession = null;
-        String sessionId = null;
-        if (session != null) { sessionId = session.sessionId; }
-        logger.info("WSS finishing session service={} sessionId={}", System.identityHashCode(this), sessionId);
-        if (session != null) {
-            localSigningProtocol.terminate(session.sessionId, session.abandoned);
-            cleaningSession = true;
-            if (session.timeout != null) { session.timeout.cancel(false); }
-        }
-        CompletableFuture<Void> windowClosed = CompletableFuture.completedFuture(null);
-        if (session != null && session.windowClosed != null) {
+        logger.info("WSS finishing session service={} sessionId={}", System.identityHashCode(this), session.sessionId);
+        localSigningProtocol.terminate(session.sessionId, session.abandoned);
+        cleaningSession = true;
+        if (session.timeout != null) { session.timeout.cancel(false); }
+        CompletableFuture<Void> windowClosed;
+        if (!session.background && "signing.local.unknown".equals(session.outcomeKey)) {
+            session.sendAbandoned = true;
+            windowClosed = uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
+        } else if (session.windowClosed != null) {
             windowClosed = session.windowClosed;
-            if (!session.background && "signing.local.unknown".equals(session.outcomeKey)) {
-                session.sendAbandoned = true;
-                uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
-                session.windowClosed.complete(null);
-            }
-        } else if (session != null && "signing.local.unknown".equals(session.outcomeKey)) {
-            uiDisplay.finishLocalSigningWithOutcome(session.outcomeKey);
         } else {
-            CompletableFuture<Void> requestedClose = uiDisplay.finishDssClientSigningSession();
-            if (requestedClose != null) { windowClosed = requestedClose; }
+            windowClosed = uiDisplay.finishDssClientSigningSession();
         }
-        if (session == null) { signingCoordinator.release(this); return; }
+        releaseAfterCleanup(windowClosed, () -> closeSessionToken(session));
+    }
+
+    // Queue behind the current operation, including its finally blocks and token cleanup.
+    private void releaseAfterCleanup(CompletableFuture<Void> windowClosed, Runnable cleanup) {
+        if (windowClosed == null) { windowClosed = CompletableFuture.completedFuture(null); }
         CompletableFuture<Void> completion = windowClosed;
         signingExecutor.execute(() -> {
-            try { closeSessionToken(session); }
+            try { cleanup.run(); }
             finally {
                 completion.whenComplete((ignored, failure) -> {
                     if (failure != null) {
-                        logger.error("WSS session window cleanup completed with failure service={} sessionId={}",
-                                System.identityHashCode(this), session.sessionId, failure);
+                        logger.error("WSS window cleanup completed with failure service={}",
+                                System.identityHashCode(this), failure);
                     }
-                    signingCoordinator.release(this);
-                    cleaningSession = false;
-                    logger.info("WSS session released service={} sessionId={}", System.identityHashCode(this), session.sessionId);
+                    synchronized (this) {
+                        signingCoordinator.release(this);
+                        cleaningSession = false;
+                    }
+                    logger.info("WSS cleanup released service={}", System.identityHashCode(this));
                 });
             }
         });
@@ -1278,21 +1375,22 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 
 	private synchronized CompletableFuture<Void> send(Object message) {
         String json = gson.toJson(message);
+        WebSocket socket = webSocket;
+        if (json.getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
+            logger.warn("DSS client outgoing message exceeds limit");
+            if (socket != null) { socket.sendClose(1009, "message too large"); }
+            abortActiveSession();
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Outgoing message exceeds limit"));
+        }
         rememberResponse(json);
-		WebSocket socket = webSocket;
-		if (socket != null && !socket.isOutputClosed()) {
-			if (json.getBytes(StandardCharsets.UTF_8).length > LocalSigningProtocol.MAX_BYTES) {
-                logger.warn("DSS client outgoing message exceeds limit");
-                socket.sendClose(1009, "message too large");
-                abortActiveSession();
-                return CompletableFuture.failedFuture(new IllegalArgumentException("Outgoing message exceeds limit"));
-            }
-            sending = sending.handle((previous, failure) -> null).thenCompose(ignored -> {
+        if (socket != null && !socket.isOutputClosed()) {
+            CompletableFuture<WebSocket> operation = sending.thenCompose(ignored -> {
                 if (webSocket != socket || socket.isOutputClosed()) {
                     return CompletableFuture.failedFuture(new IllegalStateException("WebSocket changed before sending"));
                 }
                 return socket.sendText(json, true);
             });
+            sending = withSendTimeout(operation);
             CompletableFuture<Void> completed = sending.thenApply(ignored -> null);
             completed.whenComplete((ignored, error) -> {
                 if (error != null) { onError(socket, error); }
@@ -1303,6 +1401,20 @@ public class DssClientWebSocketService implements WebSocket.Listener {
             return CompletableFuture.failedFuture(new IllegalStateException("WebSocket is not open"));
 		}
 	}
+
+    // The deadline includes time spent waiting behind another send.
+    private CompletableFuture<WebSocket> withSendTimeout(CompletableFuture<WebSocket> operation) {
+        CompletableFuture<WebSocket> completion = new CompletableFuture<>();
+        ScheduledFuture<?> timeout = scheduler.schedule(() -> {
+            completion.completeExceptionally(new TimeoutException("DSS client WebSocket send timed out"));
+        }, SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        completion.whenComplete((ignored, failure) -> timeout.cancel(false));
+        operation.whenComplete((socket, failure) -> {
+            if (failure == null) { completion.complete(socket); }
+            else { completion.completeExceptionally(failure); }
+        });
+        return completion;
+    }
 
 	private String maskDeviceId(String deviceId) {
 		if (deviceId == null || deviceId.length() < 8) {

@@ -100,6 +100,13 @@ public class LocalSigningViewTest {
                 deadline.pseudoClassStateChanged(javafx.css.PseudoClass.getPseudoClass("urgent"), true);
                 fixture.stage.getScene().getRoot().applyCss();
                 fixture.stage.getScene().getRoot().layout();
+                assertEquals(0, fingerprint.getBackground().getFills().get(0).getRadii().getTopLeftHorizontalRadius(), 0);
+                assertEquals(0, fingerprint.getBorder().getStrokes().get(0).getRadii().getTopLeftHorizontalRadius(), 0);
+                javafx.scene.text.Text measured = new javafx.scene.text.Text(fingerprint.getText());
+                measured.setFont(fingerprint.getFont());
+                assertTrue(measured.getLayoutBounds().getWidth() <= fingerprint.getWidth()
+                        - fingerprint.getInsets().getLeft() - fingerprint.getInsets().getRight());
+                assertTrue(fingerprint.getFont().getSize() <= 12);
                 Path capture = Paths.get("target", "wss-captures", "local-compact.png");
                 Files.createDirectories(capture.getParent());
                 javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
@@ -508,6 +515,13 @@ public class LocalSigningViewTest {
                 assertTrue(fixture.button("#sign").isDisabled());
             });
             assertFalse(fixture.hasMessage("session_result_ack"));
+            Field cleaning = field(DssClientWebSocketService.class, "cleaningSession");
+            assertTrue("The outcome window must retain ownership", cleaning.getBoolean(fixture.service));
+            fixture.onFx(() -> fixture.button("#cancel").fire());
+            fixture.waitFx(() -> !fixture.stage.isShowing());
+            ExecutorService executor = (ExecutorService) field(DssClientWebSocketService.class, "signingExecutor").get(fixture.service);
+            executor.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            assertFalse("Ownership is released after worker and window cleanup", cleaning.getBoolean(fixture.service));
         } finally { fixture.close(); }
     }
 

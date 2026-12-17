@@ -141,6 +141,18 @@ public class LocalSigningController {
                     }
                 };
                 fingerprint.setEditable(false);
+                fingerprint.setMinWidth(0);
+                javafx.scene.text.Text measurement = new javafx.scene.text.Text(presentation.toString());
+                measurement.setFont(javafx.scene.text.Font.font("monospace", 12));
+                fingerprint.styleProperty().bind(javafx.beans.binding.Bindings.createStringBinding(() -> {
+                    double availableWidth = fingerprint.getWidth() - fingerprint.getInsets().getLeft()
+                            - fingerprint.getInsets().getRight() - 2;
+                    double fontSize = 12;
+                    if (availableWidth > 0 && measurement.getLayoutBounds().getWidth() > availableWidth) {
+                        fontSize *= availableWidth / measurement.getLayoutBounds().getWidth();
+                    }
+                    return "-fx-font-size: " + Double.toString(fontSize) + "px;";
+                }, fingerprint.widthProperty(), fingerprint.insetsProperty()));
                 fingerprint.getStyleClass().add("local-signing-fingerprint");
                 Label label = new Label(I18n.text("signing.documents.sha256"));
                 label.setLabelFor(fingerprint);

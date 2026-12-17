@@ -285,7 +285,7 @@ ScrollPane {
 .fallback-version { -fx-text-fill: #575b6c; }
 
 
-.local-signing-fingerprint { -fx-background-color: transparent; -fx-padding: 0; }
+.local-signing-fingerprint { -fx-background-color: transparent; -fx-background-radius: 0; -fx-border-radius: 0; -fx-padding: 0; }
 
 .preferences-form { -fx-padding: 10 30; -fx-hgap: 10; -fx-vgap: 5; }
 .combo-box > .list-cell, .combo-box > .arrow-button {

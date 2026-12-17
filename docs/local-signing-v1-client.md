@@ -30,7 +30,7 @@ Les identifiants sont opaques et propres à l’association. Un inventaire ancie
 
 Le client ouvre la fenêtre locale existante de gestion des certificats logiciels enregistrés. Il répond `local_keystores_manage_response` avec la même corrélation après ouverture, sans chemin de fichier ni secret. Cette réponse ne signifie pas que la fenêtre a été fermée. Une signature, un ajout ou une ouverture en cours entraîne `client.busy` ; un échec d’ouverture entraîne `mode.unavailable`. Le rejeu d’une corrélation déjà traitée renvoie la réponse mémorisée sans rouvrir la fenêtre. La gestion ne signe rien ; après une suppression locale, relancer `local_modes_request` pour actualiser les modes disponibles. L’exclusivité est libérée après ouverture, la fenêtre reste utilisable comme depuis le menu local.
 
-`local_pkcs12_add_cancel` porte sa propre corrélation et `targetCorrelationId`. Il reçoit `local_pkcs12_add_cancel_ack` avec ces deux identifiants. L’ajout annulé produit séparément `user_cancel` avec sa corrélation initiale ; son expiration produit `session_expired`, sans `sessionId`. Une configuration déjà enregistrée n’est pas supprimée. Une réponse locale tardive ne peut pas enregistrer un ajout annulé.
+`local_pkcs12_add_cancel` porte sa propre corrélation et `targetCorrelationId`. Il reçoit `local_pkcs12_add_cancel_ack` avec ces deux identifiants. L’ajout annulé produit séparément `user_cancel` avec sa corrélation initiale ; son expiration produit `session_expired`, sans `sessionId`. Une configuration déjà enregistrée n’est pas supprimée. Une réponse locale tardive ne peut pas enregistrer un ajout annulé. Après une réponse, une annulation ou une expiration de l’ajout, le poste reste occupé jusqu’à la fin du traitement local et de la fermeture JavaFX ; une nouvelle opération peut encore recevoir `client.busy` pendant ce nettoyage.
 
 ## Signature et consentement
 
@@ -85,9 +85,13 @@ Un résultat invalide est refusé avec `protocol.invalid`, sans ACK de succès n
 
 Esup-signature doit afficher seul la progression d’enregistrement et le résultat final, y compris les erreurs, succès partiels et annulations. La fermeture native ne doit jamais être interprétée comme « documents enregistrés » et ne déclenche aucun nouveau calcul. Aucun nouveau message WSS n’est nécessaire.
 
-L’exclusivité du poste reste conservée jusqu’au résultat du parcours, à son abandon ou au délai maximal ; fermer la fenêtre ne rend pas immédiatement le poste disponible pour une autre session. Le support cryptographique est déjà libéré. Une seconde session reçoit `client.busy`. La libération du poste attend également la fin du callback JavaFX de fermeture.
+L’exclusivité du poste reste conservée jusqu’au résultat du parcours, à son abandon ou au délai maximal ; fermer la fenêtre ne rend pas immédiatement le poste disponible pour une autre session. Le support cryptographique est déjà libéré. Une seconde session reçoit `client.busy`. La libération du poste attend également la fin du callback JavaFX de fermeture. Si une fenêtre locale affiche un résultat inconnu, elle conserve également l’exclusivité jusqu’à sa fermeture par l’utilisateur.
 
 ## Progression, délais et coupures
+
+La connexion WSS (y compris le handshake) est limitée à 20 secondes. Après ouverture, le serveur doit répondre au `hello` sous 15 secondes par `authenticated`, `association_pending` ou `authentication_failed`. La réponse `association_pending` annule cette échéance sans imposer de délai à l’approbation humaine ; un refus ferme la connexion. Chaque envoi, y compris le `hello`, est limité à 30 secondes, attente dans la file comprise. Un dépassement ferme le socket, abandonne le parcours local et déclenche la reconnexion avec le backoff existant. Les messages encore en attente ne sont pas envoyés après un échec.
+
+Ces délais ne changent aucun message du protocole. Le web doit traiter une coupure pendant l’envoi de `sign_response` comme un résultat incertain et vérifier la finalisation côté serveur avant de proposer une nouvelle signature. Une reconnexion ne relance pas automatiquement la signature.
 
 `workflow_progress` conserve les phases `documents_review`, `certificate_selection`, `unlocking`, `ready_to_sign`, `signing`. Elles sont informatives et ne prolongent aucun délai. `sign_progress` compte les signatures cryptographiques calculées, pas les documents enregistrés.
 
@@ -99,11 +103,13 @@ Si l’envoi échoue avant sa réussite effective, le client ne simule pas la fe
 
 `cancel_session` reste idempotent : il empêche les actes cryptographiques encore annulables ; après entrée dans l’attente du résultat, il ne transforme pas des signatures déjà calculées en échec. Le résultat serveur fait autorité. Une annulation locale retourne `user_cancel`. Un appel matériel non interruptible peut finir tardivement, sans poursuivre un lot abandonné.
 
+Le heartbeat JSON existant est conservé. Toutes les 30 secondes, le client envoie aussi une trame WebSocket Ping avec une valeur aléatoire ; le Pong correspondant doit arriver sous 15 secondes. Un Pong différent ou reçu sur un ancien socket ne valide pas la connexion. Sans réponse, le client ferme le socket et utilise le même abandon et la même reconnexion que pour les autres erreurs réseau. Le serveur doit répondre automatiquement au Ping avec le même contenu, conformément à [RFC 6455, section 5.5.2](https://www.rfc-editor.org/rfc/rfc6455.html#section-5.5.2). Aucun nouveau message JSON ni changement du navigateur n’est requis. Le comportement effectif du serveur et du reverse proxy déployés reste à vérifier en test fonctionnel.
+
 ## Déduplication, limites et erreurs
 
 La clé de déduplication est l’association et le `correlationId`, unique tous types de commandes confondus. Même corrélation et même contenu : aucune réexécution ; attente de l’exécution initiale ou renvoi de sa réponse. Même corrélation et contenu différent : `command.replay_conflict`, sans interrompre l’opération initiale. Le serveur traite ce conflit séparément des erreurs terminales ordinaires.
 
-Les réponses et marqueurs sont conservés 15 minutes après terminaison, dans le processus actif. Le journal est borné à 1024 commandes ; saturation : `client.busy`. Les commandes actives ne sont pas évincées. Ces garanties ne survivent pas au redémarrage du client. Une session interrompue ne reprend pas par rejeu après reconnexion.
+Les réponses et marqueurs sont conservés 15 minutes après terminaison, dans le processus actif. Le journal est borné à 1024 commandes ; saturation : `client.busy`. Les commandes actives ne sont pas évincées. Les requêtes sont reconnues par une empreinte SHA-256 indépendante de l’ordre des propriétés JSON ; les réponses sont conservées sous forme UTF-8. Le budget des données du journal est de 32 Mio par association, avec réservation de 2 Mio pour la réponse avant chaque admission ; la place inutilisée est rendue dès mémorisation de la réponse. Si le budget est insuffisant, le client retourne `client.busy` avant exécution, sans évincer les réponses déjà conservées. Ces garanties ne survivent pas au redémarrage du client. Une session interrompue ne reprend pas par rejeu après reconnexion.
 
 Limite symétrique : 2 Mio de JSON UTF-8 par message complet, Base64 compris. La fragmentation WebSocket de transport reste acceptée et contrôlée pendant l’accumulation ; aucun découpage applicatif implicite. Les propriétés dupliquées et les identifiants ou timestamps incorrects sont refusés. `sessionId` absent ou explicitement nul est accepté pour les commandes indépendantes d’une session, telles que la découverte. Les envois sont sérialisés.
 

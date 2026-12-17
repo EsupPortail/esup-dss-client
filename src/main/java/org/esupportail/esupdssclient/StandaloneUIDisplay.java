@@ -887,20 +887,41 @@ public class StandaloneUIDisplay implements UIDisplay {
         return true;
     }
 
-    public void finishLocalSigningWithOutcome(String key) {
+    public java.util.concurrent.CompletableFuture<Void> finishLocalSigningWithOutcome(String key) {
+        java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
         dssClientSigningSessionActive = false;
         dssClientDeadlineNanos = 0;
         Platform.runLater(() -> {
-            if (dssClientTimeline != null) { dssClientTimeline.stop(); }
-            if (currentBlockingOperation != null) { currentBlockingOperation.signalUserCancel(); }
-            if (localSigningController != null) {
-                localSigningController.deadline(0);
-                localSigningController.outcome(key, () -> {
-                    localSigningController = null;
-                    blockingStage.hide();
-                });
-            } else { showDssClientOutcome(key); }
+            javafx.event.EventHandler<javafx.stage.WindowEvent> hiddenHandler = new javafx.event.EventHandler<>() {
+                @Override
+                public void handle(javafx.stage.WindowEvent event) {
+                    blockingStage.removeEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, this);
+                    completion.complete(null);
+                }
+            };
+            blockingStage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, hiddenHandler);
+            try {
+                if (dssClientTimeline != null) { dssClientTimeline.stop(); }
+                if (currentBlockingOperation != null) { currentBlockingOperation.signalUserCancel(); }
+                if (localSigningController != null) {
+                    localSigningController.deadline(0);
+                    localSigningController.outcome(key, () -> {
+                        localSigningController = null;
+                        blockingStage.hide();
+                    });
+                    if (!blockingStage.isShowing()) {
+                        blockingStage.removeEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, hiddenHandler);
+                        completion.complete(null);
+                    }
+                } else {
+                    showDssClientOutcome(key);
+                }
+            } catch (RuntimeException exception) {
+                blockingStage.removeEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, hiddenHandler);
+                completion.completeExceptionally(exception);
+            }
         });
+        return completion;
     }
 
 	public void useLocalSigningPresentation(String origin) {

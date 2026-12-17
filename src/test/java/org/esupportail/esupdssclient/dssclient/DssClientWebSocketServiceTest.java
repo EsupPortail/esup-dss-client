@@ -211,11 +211,302 @@ public class DssClientWebSocketServiceTest {
 		setField(context.service, "webSocket", replacement);
 
 		context.service.onClose(context.webSocket, 1000, "old socket");
+		context.service.onError(context.webSocket, new java.io.IOException("old socket"));
 
 		Field field = DssClientWebSocketService.class.getDeclaredField("webSocket");
 		field.setAccessible(true);
 		assertSame(replacement, field.get(context.service));
 	}
+
+	@Test
+	public void errorThenCloseDisconnectsOnlyOnceAndSchedulesReconnect() throws Exception {
+		WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "error");
+		java.util.concurrent.ScheduledFuture<?> heartbeat = mock(java.util.concurrent.ScheduledFuture.class);
+		setField(context.service, "heartbeat", heartbeat);
+		try {
+			context.statuses.clear();
+			context.service.onError(context.webSocket, new java.io.IOException("connection lost"));
+			context.service.onClose(context.webSocket, 1006, "connection lost");
+
+			assertEquals(List.of(DssClientConnectionManager.ConnectionStatus.DISCONNECTED), context.statuses);
+			verify(heartbeat).cancel(true);
+			for (String name : List.of("authenticated", "localSigningNegotiated")) {
+				Field field = DssClientWebSocketService.class.getDeclaredField(name);
+				field.setAccessible(true);
+				assertEquals(false, field.get(context.service));
+			}
+			Field field = DssClientWebSocketService.class.getDeclaredField("reconnect");
+			field.setAccessible(true);
+			assertTrue(field.get(context.service) instanceof java.util.concurrent.ScheduledFuture<?>);
+		} finally {
+			context.service.stop();
+		}
+	}
+
+    @Test
+    public void connectionTimeoutUsesCommonDisconnectionAndReconnect() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "connection");
+        DssClientWebSocketService service = spy(context.service);
+        WebSocket.Builder builder = mock(WebSocket.Builder.class, RETURNS_SELF);
+        when(context.api.getAppConfig()).thenReturn(mock(AppConfig.class));
+        when(builder.buildAsync(any(), any())).thenReturn(CompletableFuture.failedFuture(
+                new java.net.http.HttpTimeoutException("handshake timed out")));
+        doReturn(builder).when(service).newWebSocketBuilder();
+        setField(service, "webSocket", null);
+        try {
+            service.connect();
+            verify(builder).connectTimeout(DssClientWebSocketService.CONNECTION_TIMEOUT);
+            assertEquals(DssClientConnectionManager.ConnectionStatus.DISCONNECTED,
+                    context.statuses.get(context.statuses.size() - 1));
+            assertEquals(false, fieldValue(service, "connecting"));
+            assertEquals(false, fieldValue(service, "authenticated"));
+            assertTrue(fieldValue(service, "reconnect") instanceof java.util.concurrent.ScheduledFuture<?>);
+        } finally { service.stop(); }
+    }
+
+    @Test
+    public void connectionCompletingAfterStopIsAborted() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "connection");
+        DssClientWebSocketService service = spy(context.service);
+        WebSocket.Builder builder = mock(WebSocket.Builder.class, RETURNS_SELF);
+        CompletableFuture<WebSocket> connection = new CompletableFuture<>();
+        when(context.api.getAppConfig()).thenReturn(mock(AppConfig.class));
+        when(builder.buildAsync(any(), any())).thenReturn(connection);
+        doReturn(builder).when(service).newWebSocketBuilder();
+        setField(service, "webSocket", null);
+        service.connect();
+        service.stop();
+        connection.complete(context.webSocket);
+        verify(context.webSocket).abort();
+        assertEquals(null, fieldValue(service, "webSocket"));
+        assertEquals(null, fieldValue(service, "reconnect"));
+    }
+
+    @Test
+    public void silentAuthenticationAbortsSocketAndSchedulesReconnect() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "silent");
+        java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+        try {
+            context.service.onOpen(context.webSocket);
+            Runnable timeout = scheduledTask(scheduler, DssClientWebSocketService.AUTHENTICATION_TIMEOUT_SECONDS);
+            timeout.run();
+            verify(context.webSocket).abort();
+            assertEquals(null, fieldValue(context.service, "webSocket"));
+            assertEquals(false, fieldValue(context.service, "authenticated"));
+            assertTrue(fieldValue(context.service, "reconnect") instanceof java.util.concurrent.ScheduledFuture<?>);
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void authenticationResponsesCancelDeadlineAndLateTimersAreIgnored() throws Exception {
+        for (String type : List.of("authenticated", "association_pending")) {
+            WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), type);
+            java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+            try {
+                context.service.onOpen(context.webSocket);
+                Runnable timeout = scheduledTask(scheduler, DssClientWebSocketService.AUTHENTICATION_TIMEOUT_SECONDS);
+                java.util.concurrent.ScheduledFuture<?> deadline = (java.util.concurrent.ScheduledFuture<?>) fieldValue(context.service, "authenticationTimeout");
+                receive(context, "{\"type\":\"" + type + "\"}", true);
+                verify(deadline).cancel(false);
+                timeout.run();
+                assertSame(context.webSocket, fieldValue(context.service, "webSocket"));
+                // A cancelled timer may already have started: changing sockets must still protect the new connection.
+                WebSocket replacement = mock(WebSocket.class);
+                setField(context.service, "webSocket", replacement);
+                timeout.run();
+                assertSame(replacement, fieldValue(context.service, "webSocket"));
+                verify(context.webSocket, never()).abort();
+            } finally { context.service.stop(); }
+        }
+    }
+
+    @Test
+    public void authenticationRefusalDisconnectsWithoutWaitingForServerClose() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "refused");
+        timeoutScheduler(context.service);
+        try {
+            context.service.onOpen(context.webSocket);
+            receive(context, "{\"type\":\"authentication_failed\"}", true);
+            verify(context.webSocket).abort();
+            assertEquals(null, fieldValue(context.service, "authenticationTimeout"));
+            assertEquals(null, fieldValue(context.service, "webSocket"));
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void blockedHelloUsesSendDeadlineAndDisconnects() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "hello");
+        java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+        CompletableFuture<WebSocket> blocked = new CompletableFuture<>();
+        when(context.webSocket.sendText(any(), anyBoolean())).thenReturn(blocked);
+        try {
+            context.service.onOpen(context.webSocket);
+            scheduledTask(scheduler, DssClientWebSocketService.SEND_TIMEOUT_SECONDS).run();
+            verify(context.webSocket).abort();
+            assertEquals(null, fieldValue(context.service, "webSocket"));
+            assertEquals(null, fieldValue(context.service, "authenticationTimeout"));
+            blocked.complete(context.webSocket);
+            assertEquals(null, fieldValue(context.service, "webSocket"));
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void sendTimeoutRejectsQueuedMessagesAndIgnoresLateCompletion() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "send");
+        java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+        CompletableFuture<WebSocket> blocked = new CompletableFuture<>();
+        when(context.webSocket.sendText(any(), anyBoolean())).thenReturn(blocked);
+        try {
+            receive(context, "{\"type\":\"local_pkcs12_add_cancel\",\"correlationId\":\"first\",\"targetCorrelationId\":\"none\"}", true);
+            receive(context, "{\"type\":\"local_pkcs12_add_cancel\",\"correlationId\":\"second\",\"targetCorrelationId\":\"none\"}", true);
+            org.mockito.ArgumentCaptor<Runnable> tasks = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+            verify(scheduler, times(2)).schedule(tasks.capture(), eq(DssClientWebSocketService.SEND_TIMEOUT_SECONDS), eq(java.util.concurrent.TimeUnit.SECONDS));
+            tasks.getAllValues().get(0).run();
+            verify(context.webSocket, times(1)).sendText(any(), anyBoolean());
+            verify(context.webSocket, times(1)).abort();
+            assertEquals(null, fieldValue(context.service, "webSocket"));
+            WebSocket replacement = mock(WebSocket.class);
+            setField(context.service, "webSocket", replacement);
+            tasks.getAllValues().get(1).run();
+            blocked.complete(context.webSocket);
+            assertSame(replacement, fieldValue(context.service, "webSocket"));
+            verify(replacement, never()).abort();
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void completedSendCancelsDeadlineAndStopCancelsAuthentication() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "stop");
+        java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+        java.util.concurrent.ScheduledFuture<?> sendDeadline = mock(java.util.concurrent.ScheduledFuture.class);
+        doReturn(sendDeadline).when(scheduler).schedule(any(Runnable.class),
+                eq(DssClientWebSocketService.SEND_TIMEOUT_SECONDS), eq(java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            context.service.onOpen(context.webSocket);
+            Runnable sendTimeout = scheduledTask(scheduler, DssClientWebSocketService.SEND_TIMEOUT_SECONDS);
+            Runnable authenticationTimeout = scheduledTask(scheduler, DssClientWebSocketService.AUTHENTICATION_TIMEOUT_SECONDS);
+            java.util.concurrent.ScheduledFuture<?> authenticationDeadline = (java.util.concurrent.ScheduledFuture<?>) fieldValue(context.service, "authenticationTimeout");
+            verify(authenticationDeadline, never()).cancel(false);
+            verify(sendDeadline).cancel(false);
+            sendTimeout.run();
+            assertSame(context.webSocket, fieldValue(context.service, "webSocket"));
+            context.service.stop();
+            verify(authenticationDeadline).cancel(false);
+            authenticationTimeout.run();
+            verify(context.webSocket, times(1)).abort();
+            assertEquals(null, fieldValue(context.service, "reconnect"));
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void utf8CounterMatchesEncodingAcrossEverySurrogateBoundary() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "unicode");
+        try {
+            String payload = "{\"text\":\"aé€😀\ud800x\udc00\"}";
+            for (int index = 0; index < payload.length(); index++) {
+                receive(context, payload.substring(index, index + 1), false);
+                assertEquals(payload.substring(0, index + 1).getBytes(StandardCharsets.UTF_8).length,
+                        fieldValue(context.service, "incomingBytes"));
+            }
+            receive(context, "", true);
+            assertEquals(0, fieldValue(context.service, "incomingBytes"));
+            assertEquals(false, fieldValue(context.service, "incomingHighSurrogate"));
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void journalSaturationRejectsBeforeOpeningLocalUi() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "budget");
+        LocalSigningProtocol protocol = new LocalSigningProtocol(0);
+        setField(context.service, "localSigningProtocol", protocol);
+        try {
+            receive(context, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"full\"}", true);
+            assertEquals("client.busy", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.uiDisplay, never()).manageLocalKeystores(any());
+            assertEquals(null, protocol.find("full"));
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void missingPongDisconnectsButMatchingPongCancelsDeadline() throws Exception {
+        for (boolean answer : List.of(false, true)) {
+            WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "ping");
+            java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+            try {
+                context.service.onOpen(context.webSocket);
+                receive(context, "{\"type\":\"authenticated\"}", true);
+                heartbeatTask(scheduler).run();
+                org.mockito.ArgumentCaptor<java.nio.ByteBuffer> ping = org.mockito.ArgumentCaptor.forClass(java.nio.ByteBuffer.class);
+                verify(context.webSocket).sendPing(ping.capture());
+                org.mockito.ArgumentCaptor<Runnable> timers = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+                verify(scheduler, times(2)).schedule(timers.capture(), eq(DssClientWebSocketService.PONG_TIMEOUT_SECONDS), eq(java.util.concurrent.TimeUnit.SECONDS));
+                Runnable deadline = timers.getAllValues().get(1);
+                if (answer) {
+                    java.util.concurrent.ScheduledFuture<?> pongDeadline = (java.util.concurrent.ScheduledFuture<?>) fieldValue(context.service, "pongTimeout");
+                    context.service.onPong(context.webSocket, ping.getValue());
+                    verify(pongDeadline).cancel(false);
+                    deadline.run();
+                    assertSame(context.webSocket, fieldValue(context.service, "webSocket"));
+                    heartbeatTask(scheduler).run();
+                    verify(context.webSocket, times(2)).sendPing(any());
+                } else {
+                    context.service.onPong(context.webSocket, java.nio.ByteBuffer.wrap(new byte[16]));
+                    deadline.run();
+                    verify(context.webSocket).abort();
+                    assertEquals(null, fieldValue(context.service, "webSocket"));
+                    assertTrue(fieldValue(context.service, "reconnect") instanceof java.util.concurrent.ScheduledFuture<?>);
+                }
+            } finally { context.service.stop(); }
+        }
+    }
+
+    @Test
+    public void oldPongAndOldTimerCannotValidateOrDisconnectNewConnection() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "old-ping");
+        java.util.concurrent.ScheduledExecutorService scheduler = timeoutScheduler(context.service);
+        try {
+            context.service.onOpen(context.webSocket);
+            heartbeatTask(scheduler).run();
+            org.mockito.ArgumentCaptor<java.nio.ByteBuffer> ping = org.mockito.ArgumentCaptor.forClass(java.nio.ByteBuffer.class);
+            verify(context.webSocket).sendPing(ping.capture());
+            org.mockito.ArgumentCaptor<Runnable> timers = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+            verify(scheduler, times(2)).schedule(timers.capture(), eq(DssClientWebSocketService.PONG_TIMEOUT_SECONDS), eq(java.util.concurrent.TimeUnit.SECONDS));
+            WebSocket replacement = mock(WebSocket.class);
+            setField(context.service, "webSocket", replacement);
+            context.service.onPong(context.webSocket, ping.getValue());
+            timers.getAllValues().get(1).run();
+            assertSame(replacement, fieldValue(context.service, "webSocket"));
+            verify(replacement, never()).abort();
+        } finally { context.service.stop(); }
+    }
+
+    private Runnable heartbeatTask(java.util.concurrent.ScheduledExecutorService scheduler) {
+        org.mockito.ArgumentCaptor<Runnable> task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).scheduleAtFixedRate(task.capture(), eq(30L), eq(30L), eq(java.util.concurrent.TimeUnit.SECONDS));
+        return task.getValue();
+    }
+
+    private java.util.concurrent.ScheduledExecutorService timeoutScheduler(DssClientWebSocketService service) throws Exception {
+        java.util.concurrent.ScheduledExecutorService scheduler = mock(java.util.concurrent.ScheduledExecutorService.class);
+        when(scheduler.schedule(any(Runnable.class), anyLong(), any(java.util.concurrent.TimeUnit.class)))
+                .thenAnswer(invocation -> mock(java.util.concurrent.ScheduledFuture.class));
+        when(scheduler.scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), any(java.util.concurrent.TimeUnit.class)))
+                .thenReturn(mock(java.util.concurrent.ScheduledFuture.class));
+        setField(service, "scheduler", scheduler);
+        return scheduler;
+    }
+
+    private Runnable scheduledTask(java.util.concurrent.ScheduledExecutorService scheduler, long seconds) {
+        org.mockito.ArgumentCaptor<Runnable> task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).schedule(task.capture(), eq(seconds), eq(java.util.concurrent.TimeUnit.SECONDS));
+        return task.getValue();
+    }
+
+    private Object fieldValue(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
 
 	@Test
 	public void reconnectBackoffIsBounded() {
@@ -959,7 +1250,11 @@ public class DssClientWebSocketServiceTest {
 
     @Test
     public void pkcs12AddPersistsOnceAndCanBeDiscoveredWithoutPath() throws Exception {
-        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        DssClientSigningCoordinator coordinator = spy(new DssClientSigningCoordinator());
+        WebSocketContext context = contextWithoutSession(coordinator, "device");
+        DssClientWebSocketService contender = mock(DssClientWebSocketService.class);
+        CompletableFuture<Void> windowClosed = new CompletableFuture<>();
+        when(context.uiDisplay.finishDssClientSigningSession()).thenReturn(windowClosed);
         try {
             setField(context.service, "localSigningNegotiated", true);
             ConfiguredKeystore product = new ConfiguredKeystore();
@@ -979,7 +1274,13 @@ public class DssClientWebSocketServiceTest {
             verify(adapter, times(1)).saveKeystore(product);
             verify(context.uiDisplay, times(1)).addLocalPkcs12(any(), any(), any());
             verify(context.api, never()).sign(any());
-        } finally { context.service.stop(); }
+            assertFalse(coordinator.acquire(contender));
+            windowClosed.complete(null);
+            awaitSigning(context.service);
+            verify(coordinator, times(1)).release(context.service);
+            assertTrue(coordinator.acquire(contender));
+            coordinator.release(contender);
+        } finally { windowClosed.complete(null); context.service.stop(); }
     }
 
     @Test
@@ -1004,6 +1305,61 @@ public class DssClientWebSocketServiceTest {
             verify(context.api, never()).matchingProductAdapters(any());
             assertEquals("local_pkcs12_add_cancel_ack", lastSentMessage(context.webSocket).get("type").getAsString());
         } finally { released.countDown(); context.service.stop(); }
+    }
+
+    @Test
+    public void pkcs12CancellationWaitsForWorkerThenWindowBeforeReleasing() throws Exception {
+        checkPkcs12Cleanup(false);
+    }
+
+    @Test
+    public void pkcs12CancellationWaitsForWindowThenWorkerBeforeReleasing() throws Exception {
+        checkPkcs12Cleanup(true);
+    }
+
+    private void checkPkcs12Cleanup(boolean closeFirst) throws Exception {
+        DssClientSigningCoordinator coordinator = spy(new DssClientSigningCoordinator());
+        WebSocketContext first = contextWithoutSession(coordinator, "first");
+        WebSocketContext second = contextWithoutSession(coordinator, "second");
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch finishWorker = new java.util.concurrent.CountDownLatch(1);
+        CompletableFuture<Void> windowClosed = new CompletableFuture<>();
+        when(first.uiDisplay.finishDssClientSigningSession()).thenReturn(windowClosed);
+        when(first.uiDisplay.addLocalPkcs12(any(), any(), any())).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(finishWorker.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            return null;
+        });
+        try {
+            receive(first, "{\"type\":\"local_pkcs12_add_request\",\"correlationId\":\"add\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000}", true);
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            receive(first, "{\"type\":\"local_pkcs12_add_cancel\",\"correlationId\":\"cancel\",\"targetCorrelationId\":\"add\"}", true);
+            assertFalse(coordinator.acquire(second.service));
+            if (closeFirst) {
+                windowClosed.complete(null);
+                assertFalse(coordinator.acquire(second.service));
+                finishWorker.countDown();
+                awaitSigning(first.service);
+            } else {
+                finishWorker.countDown();
+                awaitSigning(first.service);
+                assertFalse(coordinator.acquire(second.service));
+                receive(first, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"busy\"}", true);
+                assertEquals("client.busy", lastSentMessage(first.webSocket).get("errorCode").getAsString());
+                first.service.onClose(first.webSocket, 1006, "cleanup pending");
+                windowClosed.complete(null);
+            }
+            verify(first.uiDisplay, times(1)).finishDssClientSigningSession();
+            verify(first.uiDisplay).setDssClientCancellation(null);
+            verify(coordinator, times(1)).release(first.service);
+            assertTrue(coordinator.acquire(second.service));
+            coordinator.release(second.service);
+        } finally {
+            finishWorker.countDown();
+            windowClosed.complete(null);
+            first.service.stop();
+            second.service.stop();
+        }
     }
 
     @Test
@@ -1133,6 +1489,8 @@ public class DssClientWebSocketServiceTest {
             awaitSigning(context.service);
             verify(context.uiDisplay, never()).finishDssClientSigningSession();
             if (abandon) {
+                CompletableFuture<Void> outcomeClosed = new CompletableFuture<>();
+                when(context.uiDisplay.finishLocalSigningWithOutcome("signing.local.unknown")).thenReturn(outcomeClosed);
                 Field field = DssClientWebSocketService.class.getDeclaredField("activeSession");
                 field.setAccessible(true);
                 Object session = field.get(context.service);
@@ -1140,6 +1498,8 @@ public class DssClientWebSocketServiceTest {
                 unknown.setAccessible(true);
                 unknown.invoke(context.service, session);
                 awaitSigning(context.service);
+                assertFalse(coordinator.acquire(other.service));
+                outcomeClosed.complete(null);
                 assertTrue(coordinator.acquire(other.service));
                 coordinator.release(other.service);
                 pending.complete(context.webSocket);
@@ -1204,6 +1564,7 @@ public class DssClientWebSocketServiceTest {
 				coordinator, statuses::add, () -> {});
 		WebSocket webSocket = mock(WebSocket.class);
 		when(webSocket.isOutputClosed()).thenReturn(false);
+        when(webSocket.sendPing(any())).thenReturn(CompletableFuture.completedFuture(webSocket));
 		when(webSocket.sendText(any(CharSequence.class), anyBoolean()))
 				.thenReturn(CompletableFuture.completedFuture(webSocket));
 		setField(service, "webSocket", webSocket);

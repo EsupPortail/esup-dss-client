@@ -7,6 +7,7 @@ import org.esupportail.esupdssclient.api.EsupDSSClientAPI;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,24 +60,29 @@ public class DssClientConnectionManager {
 		this.uiDisplay = uiDisplay;
 	}
 
-	public synchronized void startIfConfigured() {
+	public void startIfConfigured() {
 		refreshConnections();
 	}
 
-	public synchronized void refreshConnections() {
-		List<DssClientAssociation> associations = preferences.getDssClientAssociations();
-		services.entrySet().removeIf(entry -> {
-			boolean removed = associations.stream().noneMatch(association -> association.getDeviceId().equals(entry.getKey()));
-			if (removed) {
-				entry.getValue().stop();
-				statuses.remove(entry.getKey());
+	public void refreshConnections() {
+		List<DssClientWebSocketService> removedServices = new ArrayList<>();
+		List<DssClientWebSocketService> configuredServices = new ArrayList<>();
+		synchronized (this) {
+			List<DssClientAssociation> associations = preferences.getDssClientAssociations();
+			services.entrySet().removeIf(entry -> {
+				boolean removed = associations.stream().noneMatch(association -> association.getDeviceId().equals(entry.getKey()));
+				if (removed) {
+					removedServices.add(entry.getValue());
+					statuses.remove(entry.getKey());
+				}
+				return removed;
+			});
+			for (DssClientAssociation association : associations) {
+				configuredServices.add(services.computeIfAbsent(association.getDeviceId(), ignored -> createService(association)));
 			}
-			return removed;
-		});
-
-		for (DssClientAssociation association : associations) {
-			services.computeIfAbsent(association.getDeviceId(), ignored -> createService(association)).connect();
 		}
+		removedServices.forEach(DssClientWebSocketService::stop);
+		configuredServices.forEach(DssClientWebSocketService::connect);
 		notifyListeners();
 	}
 
@@ -86,8 +92,8 @@ public class DssClientConnectionManager {
 				return;
 			}
 			statuses.put(association.getDeviceId(), ConnectionStatus.REVOKING);
-			notifyListeners();
 		}
+		notifyListeners();
 		java.util.concurrent.CompletableFuture.runAsync(() -> {
 			try {
 				new DssClientPairingService(preferences, api.getAppConfig().getApplicationVersion()).revoke(association);
@@ -104,21 +110,38 @@ public class DssClientConnectionManager {
 		});
 	}
 
-	public synchronized void forgetAssociation(DssClientAssociation association) {
-		if (statuses.get(association.getDeviceId()) != ConnectionStatus.REVOCATION_FAILED) {
-			return;
+	public void forgetAssociation(DssClientAssociation association) {
+		DssClientWebSocketService service;
+		synchronized (this) {
+			if (statuses.get(association.getDeviceId()) != ConnectionStatus.REVOCATION_FAILED) {
+				return;
+			}
+			service = detachAssociation(association.getDeviceId());
 		}
-		removeAssociationLocally(association.getDeviceId());
+		stopRemovedService(service);
 		logger.info("DSS client association forgotten locally at {}", association.getAssociatedUrl());
 	}
 
-	private synchronized void removeAssociationLocally(String deviceId) {
+	private void removeAssociationLocally(String deviceId) {
+		DssClientWebSocketService service;
+		synchronized (this) {
+			service = detachAssociation(deviceId);
+		}
+		stopRemovedService(service);
+	}
+
+	// Called with the manager lock held; service callbacks must run after releasing it.
+	private DssClientWebSocketService detachAssociation(String deviceId) {
 		DssClientWebSocketService service = services.remove(deviceId);
+		statuses.remove(deviceId);
+		preferences.removeDssClientAssociation(deviceId);
+		return service;
+	}
+
+	private void stopRemovedService(DssClientWebSocketService service) {
 		if (service != null) {
 			service.stop();
 		}
-		statuses.remove(deviceId);
-		preferences.removeDssClientAssociation(deviceId);
 		notifyListeners();
 	}
 
@@ -139,10 +162,14 @@ public class DssClientConnectionManager {
 		listeners.remove(listener);
 	}
 
-	public synchronized void stop() {
-		services.values().forEach(DssClientWebSocketService::stop);
-		services.clear();
-		statuses.clear();
+	public void stop() {
+		List<DssClientWebSocketService> stoppedServices;
+		synchronized (this) {
+			stoppedServices = new ArrayList<>(services.values());
+			services.clear();
+			statuses.clear();
+		}
+		stoppedServices.forEach(DssClientWebSocketService::stop);
 		notifyListeners();
 	}
 
@@ -152,15 +179,17 @@ public class DssClientConnectionManager {
 				() -> removeAssociationLocally(association.getDeviceId()));
 	}
 
-	private synchronized void updateStatus(String deviceId, ConnectionStatus status) {
-		if (!services.containsKey(deviceId)) {
-			return;
+	private void updateStatus(String deviceId, ConnectionStatus status) {
+		synchronized (this) {
+			if (!services.containsKey(deviceId)) {
+				return;
+			}
+			if (statuses.get(deviceId) == ConnectionStatus.REVOKING
+					|| statuses.get(deviceId) == ConnectionStatus.REVOCATION_FAILED) {
+				return;
+			}
+			statuses.put(deviceId, status);
 		}
-		if (statuses.get(deviceId) == ConnectionStatus.REVOKING
-				|| statuses.get(deviceId) == ConnectionStatus.REVOCATION_FAILED) {
-			return;
-		}
-		statuses.put(deviceId, status);
 		notifyListeners();
 	}
 
