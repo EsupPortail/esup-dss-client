@@ -15,15 +15,15 @@
 
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<BorderPane prefHeight="200.0" prefWidth="250.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.APISelectionController">
+<BorderPane prefHeight="260.0" prefWidth="250.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.APISelectionController">
 
-    <top>
+    <top><VBox><Label text="%api.selection.title" styleClass="title" wrapText="true" maxWidth="Infinity"/>
 		<VBox BorderPane.alignment="CENTER">
 			<children>
 				<Label styleClass="message" fx:id="message" wrapText="true" />
 			</children>
 		</VBox>
-    </top>
+    </VBox></top>
 
 	<bottom>
 		<HBox styleClass="btn-container" BorderPane.alignment="CENTER">

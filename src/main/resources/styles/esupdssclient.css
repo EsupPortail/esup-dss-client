@@ -13,12 +13,8 @@
  */
 
 /* Shared JavaFX surfaces; the image splash keeps its own presentation. */
-.root { -fx-background-color: #F8FAFC; -fx-font-size: 10.75pt; }
+.root { -fx-background-color: white; -fx-font-family: "SansSerif"; -fx-font-size: 10.75pt; -fx-text-base-color: #25272e; }
 
-.unsupported-product  {
-	
-	
-}
 
 Button {
 
@@ -54,7 +50,6 @@ Button:disabled {
 RadioButton {
     
     -fx-font-size: 11.5pt;
-    -fx-margin: 5px;
     
 }
 
@@ -65,8 +60,10 @@ RadioButton {
 }
 
 .title {
-    -fx-alignment: center;
+    -fx-alignment: center-left;
     -fx-font-size: 16pt;
+    -fx-font-weight: bold;
+    -fx-text-fill: #25272e;
     -fx-padding: 15 15 15 15;
 }
 
@@ -74,7 +71,11 @@ RadioButton {
 	
     -fx-padding: 10 30 10 30;
     -fx-spacing: 10;
-	
+    -fx-background-color: #f3f2fd;
+    -fx-border-color: #cdd0e3;
+    -fx-border-radius: 12;
+    -fx-background-radius: 12;
+
 }
 
 .btn-container {
@@ -87,25 +88,25 @@ RadioButton {
 
 .btn-success {
 
-    -fx-background-color: #198754;
+    -fx-background-color: #087348;
     -fx-text-fill: white;
     -fx-border-color: rgba(255, 255, 255, 0);
 
 }
 
 .btn-success:pressed {
-    -fx-background-color: #146c43;
+    -fx-background-color: #054b30;
 }
 
 .btn-success:hover {
 
-    -fx-background-color: #157347;
+    -fx-background-color: #065b39;
 
 }
 
 .btn-primary {
 
-    -fx-background-color: #0d6efd;
+    -fx-background-color: #1f62bd;
     -fx-text-fill: white;
     -fx-border-color: rgba(255, 255, 255, 0);
 
@@ -113,12 +114,12 @@ RadioButton {
 
 .btn-primary:hover {
 
-    -fx-background-color: #0a58ca;
+    -fx-background-color: #194f99;
 
 }
 
 .btn-primary:pressed {
-    -fx-background-color: #0a53be;
+    -fx-background-color: #14417e;
 }
 
 .btn-default,
@@ -143,17 +144,17 @@ RadioButton {
 }
 
 .btn-info {
-    -fx-background-color: #0dcaf0;
+    -fx-background-color: #dce4ff;
     -fx-text-fill: #000000;
     -fx-border-color: rgba(255, 255, 255, 0);
 }
 
 .btn-info:hover {
-    -fx-background-color: #31d2f2;
+    -fx-background-color: #cbd8ff;
 }
 
 .btn-info:pressed {
-    -fx-background-color: #3dd5f3;
+    -fx-background-color: #bacbff;
 }
 
 .btn-danger {
@@ -195,7 +196,7 @@ ScrollPane {
 }
 
 .dss-client-progress {
-    -fx-progress-color: #198754;
+    -fx-progress-color: #087348;
 }
 
 /* Reserve exactly the same border geometry before and after focus. */
@@ -230,15 +231,15 @@ ScrollPane {
 }
 
 /* WSS signing window */
-.wss-window { -fx-background-color: #F8FAFC; }
-.wss-step .label, .wss-secondary { -fx-text-fill: #6c757d; }
+.wss-window { -fx-background-color: white; }
+.wss-step .label, .wss-secondary { -fx-text-fill: #575b6c; }
 .wss-step-number { -fx-background-color: #e9ecef; -fx-background-radius: 20; -fx-min-width: 24; -fx-min-height: 24; -fx-alignment: center; }
-.wss-step-active .label { -fx-text-fill: #0d6efd; -fx-font-weight: bold; }
-.wss-step-active .wss-step-number { -fx-background-color: #0d6efd; -fx-text-fill: white; }
-.wss-document-card { -fx-background-color: white; -fx-border-color: #dee2e6; -fx-border-radius: 6; -fx-background-radius: 6; -fx-padding: 12; -fx-spacing: 8; }
+.wss-step-active .label { -fx-text-fill: #1f62bd; -fx-font-weight: bold; }
+.wss-step-active .wss-step-number { -fx-background-color: #1f62bd; -fx-text-fill: white; }
+.wss-document-card { -fx-background-color: white; -fx-border-color: #cdd0e3; -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 16; -fx-spacing: 8; }
 .wss-document-name { -fx-font-weight: bold; }
 .wss-window .scroll-pane, .wss-window .scroll-pane > .viewport { -fx-background-color: transparent; }
-.wss-window .progress-indicator { -fx-progress-color: #0d6efd; }
+.wss-window .progress-indicator { -fx-progress-color: #1f62bd; }
 
 .local-signing-window { -fx-background-color: white; -fx-font-family: "SansSerif"; -fx-text-fill: #25272e; }
 .local-signing-title { -fx-font-size: 18pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
@@ -250,14 +251,50 @@ ScrollPane {
 .local-signing-window .wss-document-name { -fx-font-size: 12pt; -fx-text-fill: #25272e; }
 .local-signing-fingerprint-panel { -fx-background-color: #f3f2fd; -fx-border-color: #cdd0e3; -fx-background-radius: 8; -fx-border-radius: 8; -fx-padding: 8; }
 .local-signing-fingerprint-panel > .label { -fx-font-size: 9.5pt; -fx-text-fill: #575b6c; -fx-font-weight: bold; }
-.local-signing-fingerprint { -fx-font-family: monospace; -fx-font-size: 10pt; -fx-background-color: transparent; -fx-padding: 0; }
+.local-signing-fingerprint { -fx-font-family: monospace; -fx-font-size: 10pt; }
 .local-signing-validation { -fx-background-color: #f3f2fd; -fx-border-color: #cdd0e3; -fx-border-radius: 12; -fx-background-radius: 12; -fx-padding: 16; }
 .local-signing-validation .text-field { -fx-background-color: #cdd0e3, white; -fx-background-insets: 2, 3; -fx-background-radius: 8, 7; -fx-border-radius: 10, 8; -fx-padding: 10; }
 .local-signing-deadline { -fx-font-size: 10pt; -fx-font-weight: bold; -fx-background-color: #dce4ff; -fx-background-radius: 16; -fx-padding: 5 12; -fx-text-fill: #28436e; }
 .local-signing-deadline:urgent { -fx-background-color: #fff1da; -fx-text-fill: #854d0e; }
-.local-signing-window .btn-success { -fx-background-color: #087348; }
-.local-signing-window .btn-success:hover { -fx-background-color: #065b39; }
 .validation-error { -fx-text-fill: #b42318; }
-.dialog-pane { -fx-background-color: #F8FAFC; }
-.dialog-pane > .header-panel { -fx-background-color: #eef2f8; }
-.text-field, .combo-box { -fx-background-radius: 4; }
+.dialog-pane { -fx-background-color: white; }
+.dialog-pane > .header-panel { -fx-background-color: white; }
+.dialog-pane > .header-panel .label { -fx-font-size: 16pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+/* Shared rounded controls keep the same geometry when focus changes. */
+.text-field, .combo-box, .text-area, .list-view, .table-view {
+    -fx-background-color: #cdd0e3, white;
+    -fx-background-insets: 2, 3;
+    -fx-background-radius: 8, 7;
+    -fx-border-radius: 10, 8;
+}
+.text-field { -fx-padding: 5 8; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; }
+.list-cell, .table-row-cell { -fx-background-color: white; -fx-text-fill: #25272e; }
+.list-cell:filled:hover, .table-row-cell:filled:hover { -fx-background-color: #f3f2fd; }
+.list-cell:filled:selected, .table-row-cell:filled:selected { -fx-background-color: #dce4ff; -fx-text-fill: #25272e; }
+.table-row-cell:selected .text { -fx-fill: #25272e; }
+.table-view .column-header, .table-view .filler { -fx-background-color: #f3f2fd; }
+.ui-heading { -fx-font-size: 14.5pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.ui-code { -fx-font-family: monospace; -fx-font-size: 23.5pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.ui-url { -fx-font-size: 11.5pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.ui-card { -fx-background-color: #f3f2fd; -fx-border-color: #cdd0e3; -fx-border-radius: 12; -fx-background-radius: 12; }
+.fallback-root { -fx-padding: 16; }
+.fallback-content { -fx-padding: 12; }
+.fallback-title { -fx-font-size: 18pt; -fx-font-weight: bold; -fx-text-fill: #25272e; }
+.fallback-subtitle { -fx-font-weight: bold; }
+.fallback-version { -fx-text-fill: #575b6c; }
+
+
+.local-signing-fingerprint { -fx-background-color: transparent; -fx-padding: 0; }
+
+.preferences-form { -fx-padding: 10 30; -fx-hgap: 10; -fx-vgap: 5; }
+.combo-box > .list-cell, .combo-box > .arrow-button {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+}
+.combo-box > .list-cell { -fx-padding: 4 8; }
+.combo-box:focused { -fx-border-color: #1f62bd, white; }
+
+.keystore-form { -fx-padding: 16; }
+
+.keystore-origin { -fx-padding: 0 15 8 15; }

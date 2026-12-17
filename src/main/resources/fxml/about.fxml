@@ -26,20 +26,19 @@
                 <Insets bottom="10.0" left="10.0" right="10.0" top="10.0" />
             </BorderPane.margin>
 			<children>
-                <ImageView fx:id="logo" fitWidth="300.0" pickOnBounds="true" preserveRatio="true" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="1" GridPane.valignment="CENTER" />
-                <Label alignment="CENTER_RIGHT" minWidth="-Infinity" prefWidth="300.0" styleClass="message" text="%about.appVersion" textAlignment="RIGHT" GridPane.columnIndex="0" GridPane.rowIndex="2" />
-                <Label fx:id="applicationVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="2" />
-                <Label alignment="CENTER_RIGHT" minWidth="-Infinity" prefWidth="300.0" styleClass="message" text="%about.openscVersion" textAlignment="RIGHT" GridPane.columnIndex="0" GridPane.rowIndex="3" />
-                <Label fx:id="openscVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="3" />
-                <Hyperlink fx:id="hyperlink" text="https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="4" />
-                <Label fx:id="footer" prefWidth="600.0" text="European Union Public Licence (EUPL) v1.2" GridPane.columnSpan="2" GridPane.rowIndex="5" />
+                <ImageView fx:id="logo" fitWidth="300.0" pickOnBounds="true" preserveRatio="true" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="0" GridPane.valignment="CENTER" />
+                <Label alignment="CENTER_RIGHT" minWidth="-Infinity" prefWidth="300.0" styleClass="message" text="%about.appVersion" textAlignment="RIGHT" GridPane.columnIndex="0" GridPane.rowIndex="1" />
+                <Label fx:id="applicationVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="1" />
+                <Label alignment="CENTER_RIGHT" minWidth="-Infinity" prefWidth="300.0" styleClass="message" text="%about.openscVersion" textAlignment="RIGHT" GridPane.columnIndex="0" GridPane.rowIndex="2" />
+                <Label fx:id="openscVersion" alignment="CENTER" minWidth="-Infinity" prefWidth="300.0" styleClass="message" textAlignment="RIGHT" GridPane.columnIndex="1" GridPane.rowIndex="2" />
+                <Hyperlink fx:id="hyperlink" text="https://www.esup-portail.org/wiki/display/SIGN/Esup-DSS-Client" GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.rowIndex="3" />
+                <Label fx:id="footer" prefWidth="600.0" text="European Union Public Licence (EUPL) v1.2" GridPane.columnSpan="2" GridPane.rowIndex="4" />
 			</children>
          <columnConstraints>
             <ColumnConstraints />
             <ColumnConstraints />
          </columnConstraints>
          <rowConstraints>
-            <RowConstraints maxHeight="68.0" minHeight="24.0" prefHeight="24.0" />
             <RowConstraints maxHeight="68.0" minHeight="29.0" prefHeight="63.0" />
             <RowConstraints maxHeight="1.7976931348623157E308" minHeight="-Infinity" prefHeight="30.0" />
             <RowConstraints maxHeight="1.7976931348623157E308" minHeight="-Infinity" prefHeight="30.0" />
@@ -56,7 +55,4 @@
 			</children>
 		</HBox>
 	</bottom>
-	<center>
-		<VBox styleClass="form-container" BorderPane.alignment="CENTER" />
-	</center>
 </BorderPane>

@@ -17,15 +17,15 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.*?>
-<BorderPane prefHeight="200.0" prefWidth="300.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.StoreResultController">
+<BorderPane prefHeight="260.0" prefWidth="300.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.StoreResultController">
 
-    <top>
+    <top><VBox><Label text="%store.configuration.title" styleClass="title" wrapText="true" maxWidth="Infinity"/>
 		<VBox BorderPane.alignment="CENTER">
 			<children>
 				<Label styleClass="message" fx:id="message" wrapText="true" />
 			</children>
 		</VBox>
-    </top>
+    </VBox></top>
 
 	<bottom>
 		<HBox styleClass="btn-container" BorderPane.alignment="CENTER">

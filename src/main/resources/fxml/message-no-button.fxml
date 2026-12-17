@@ -17,7 +17,8 @@
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.BorderPane?>
 <?import javafx.scene.layout.VBox?>
-<BorderPane prefHeight="125.0" prefWidth="250.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.MessageController">
+<BorderPane prefHeight="185.0" prefWidth="250.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.MessageController">
+ <top><Label text="%message.title" styleClass="title" wrapText="true" maxWidth="Infinity"/></top>
 	<center>
 		<VBox BorderPane.alignment="CENTER">
          <children>

@@ -32,6 +32,49 @@ import static org.mockito.Mockito.*;
 public class LocalSigningViewTest {
     @BeforeClass public static void toolkit() throws Exception { DssClientAccessibilityTest.startToolkit(); }
 
+    @Test public void auxiliaryWindowsStaySeparateDuringSigning() throws Exception {
+        Fixture fixture = new Fixture();
+        Stage auxiliary = (Stage) field(StandaloneUIDisplay.class, "nonBlockingStage").get(fixture.uiDisplay);
+        try {
+            fixture.start();
+            fixture.waitFx(() -> !fixture.node("#secret").isDisabled());
+            Parent signingSurface = fixture.stage.getScene().getRoot();
+            Object documents = fixture.node("#documents");
+            for (String view : List.of("about", "preferences", "manage-keystores")) {
+                fixture.onFx(() -> {
+                    javafx.fxml.FXMLLoader loader = new javafx.fxml.FXMLLoader(
+                            getClass().getResource("/fxml/" + view + ".fxml"), I18n.bundle());
+                    Parent panel = loader.load();
+                    org.esupportail.esupdssclient.view.core.NonBlockingUIOperation operation =
+                            mock(org.esupportail.esupdssclient.view.core.NonBlockingUIOperation.class);
+                    when(operation.getRoot()).thenReturn(panel);
+                    fixture.uiDisplay.display(operation);
+                });
+                fixture.waitFx(auxiliary::isShowing);
+                fixture.onFx(() -> {
+                    assertSame(signingSurface, fixture.stage.getScene().getRoot());
+                    assertSame(documents, fixture.node("#documents"));
+                    assertNotNull(fixture.node("#localSigningRoot"));
+                    assertTrue(fixture.stage.isShowing());
+                    assertFalse(fixture.node("#secret").isDisabled());
+                    assertTrue(fixture.button("#sign").isDisabled());
+                    assertNull(auxiliary.getScene().getRoot().lookup("#localSigningRoot"));
+                    assertEquals("Esup-DSS-Client", auxiliary.getTitle());
+                    fixture.uiDisplay.close(false);
+                });
+                fixture.waitFx(() -> !auxiliary.isShowing());
+                fixture.onFx(() -> {
+                    assertTrue(fixture.stage.isShowing());
+                    assertSame(documents, fixture.node("#documents"));
+                    assertFalse(fixture.node("#secret").isDisabled());
+                });
+            }
+        } finally {
+            fixture.onFx(auxiliary::hide);
+            fixture.close();
+        }
+    }
+
     @Test public void fingerprintsCopyExactly() throws Exception {
         Fixture fixture = new Fixture();
         try {
@@ -41,6 +84,8 @@ public class LocalSigningViewTest {
             fixture.start();
             fixture.waitFx(() -> !fixture.node("#secret").isDisabled());
             fixture.onFx(() -> {
+                assertEquals("Esup-DSS-Client", fixture.stage.getTitle());
+                assertEquals(I18n.text("signing.local.sign"), fixture.button("#sign").getText());
                 TextField fingerprint = (TextField) fixture.node("#documents").lookup(".local-signing-fingerprint");
                 assertFalse(fingerprint.isEditable());
                 assertTrue(fingerprint.getText().contains("aaaa aaaa"));
@@ -229,29 +274,23 @@ public class LocalSigningViewTest {
         } finally { fixture.close(); }
     }
 
-    @Test public void singletonCertificateNeedsNoSelectionAndDriverCanAskAgainDuringSigning() throws Exception {
+    @Test public void emptyPinDisablesSigningUntilEntered() throws Exception {
         singletonCertificateSigning(false);
     }
 
-    @Test public void pinEnteredBeforeSigningIsPassedToDriver() throws Exception {
+    @Test public void incorrectPinDuringSigningCanBeRetriedWithSignButton() throws Exception {
         singletonCertificateSigning(true);
     }
 
-    @Test public void incorrectPinDuringSigningCanBeRetriedWithSignButton() throws Exception {
-        singletonCertificateSigning(true, true);
-    }
-
-    private void singletonCertificateSigning(boolean prefill) throws Exception {
-        singletonCertificateSigning(prefill, false);
-    }
-
-    private void singletonCertificateSigning(boolean prefill, boolean incorrect) throws Exception {
+    private void singletonCertificateSigning(boolean incorrect) throws Exception {
         Fixture fixture = new Fixture(false, 1, true);
         try {
+            fixture.documents = "[[{\"name\":\"Document.pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}]]";
             fixture.start();
-            fixture.waitFx(() -> !fixture.button("#sign").isDisabled());
+            fixture.waitFx(() -> fixture.node("#secretArea").isVisible() && !fixture.node("#secret").isDisabled());
             Object documents = fixture.node("#documents");
             fixture.onFx(() -> {
+                assertEquals(I18n.text("signing.local.sign.document"), fixture.button("#sign").getText());
                 assertTrue(fixture.node("#secretArea").isVisible());
                 assertFalse(fixture.node("#certificateSelect").isVisible());
                 assertFalse(fixture.node("#certificateSelect").isManaged());
@@ -261,17 +300,25 @@ public class LocalSigningViewTest {
                 assertFalse(fixture.node("#secret").isDisabled());
                 assertSame(fixture.node("#secret"), fixture.stage.getScene().getFocusOwner());
                 assertNull(fixture.node("#unlock"));
-                if (prefill) {
-                    String pin = "1234";
-                    if (incorrect) { pin = "wrong"; }
-                    ((PasswordField) fixture.node("#secret")).setText(pin);
-                }
+                PasswordField secret = (PasswordField) fixture.node("#secret");
+                assertEquals("", secret.getText());
+                assertTrue(fixture.button("#sign").isDisabled());
+                fixture.button("#sign").fire();
+                assertFalse(fixture.hasMessage("certificate_response"));
+                secret.setText("1234");
+                assertFalse(fixture.button("#sign").isDisabled());
+                secret.clear();
+                assertTrue(fixture.button("#sign").isDisabled());
+                String pin = "1234";
+                if (incorrect) { pin = "wrong"; }
+                secret.setText(pin);
+                assertFalse(fixture.button("#sign").isDisabled());
                 assertNoNavigation(fixture.stage.getScene().getRoot());
                 fixture.button("#sign").fire();
             });
             fixture.waitFor(() -> fixture.hasMessage("certificate_response"));
             fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");
-            if (!prefill || incorrect) {
+            if (incorrect) {
                 fixture.waitFx(() -> fixture.node("#secretArea").isVisible() && !fixture.node("#secret").isDisabled());
                 fixture.onFx(() -> {
                     assertSame(documents, fixture.node("#documents"));
@@ -444,8 +491,11 @@ public class LocalSigningViewTest {
         Fixture fixture = new Fixture(false, 1, false);
         try {
             fixture.start();
-            fixture.waitFx(() -> !fixture.button("#sign").isDisabled());
-            fixture.onFx(() -> fixture.button("#sign").fire());
+            fixture.waitFx(() -> !fixture.node("#secret").isDisabled());
+            fixture.onFx(() -> {
+                ((PasswordField) fixture.node("#secret")).setText("1234");
+                fixture.button("#sign").fire();
+            });
             fixture.waitFor(() -> fixture.hasMessage("certificate_response"));
             fixture.signatureSend = new CompletableFuture<>();
             fixture.send("{\"type\":\"sign_request\",\"sessionId\":\"session\",\"correlationId\":\"sign\",\"serverTimeEpochMs\":1000,\"deadlineEpochMs\":301000,\"dataToSign\":\"dW4=\",\"digestAlgo\":\"SHA256\",\"documents\":" + fixture.documents + "}");

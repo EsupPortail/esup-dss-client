@@ -30,6 +30,76 @@ public class AccessKitViewsTest {
         ready.get(10, TimeUnit.SECONDS);
     }
 
+    @Test public void approvalWindowUsesSharedThemeAndKeepsCopyAndCloseActions() throws Exception {
+        org.esupportail.esupdssclient.dssclient.DssClientPromptWindow prompt =
+                new org.esupportail.esupdssclient.dssclient.DssClientPromptWindow();
+        prompt.showApprovalCode(I18n.text("association.code"), I18n.text("association.code"), "123456", "");
+        onFx(() -> {
+            java.lang.reflect.Field field = prompt.getClass().getDeclaredField("stage");
+            field.setAccessible(true);
+            Stage stage = (Stage) field.get(prompt);
+            try {
+                stage.getScene().getRoot().applyCss(); stage.getScene().getRoot().layout();
+                assertFalse(stage.getScene().getStylesheets().isEmpty());
+                assertEquals("Esup-DSS-Client", stage.getTitle());
+                assertEquals(javafx.scene.paint.Color.WHITE,
+                        ((Region) stage.getScene().getRoot()).getBackground().getFills().get(0).getFill());
+                TextField code = (TextField) stage.getScene().getRoot().lookup(".ui-code");
+                assertFalse(code.isEditable());
+                assertEquals("123456", code.getText());
+                assertSame(code, stage.getScene().getFocusOwner());
+                Button copy = (Button) stage.getScene().getRoot().lookup(".btn-primary");
+                copy.fire();
+                assertEquals("123456", javafx.scene.input.Clipboard.getSystemClipboard().getString());
+                java.nio.file.Path capture = java.nio.file.Path.of("target", "theme-captures", "approval.png");
+                java.nio.file.Files.createDirectories(capture.getParent());
+                javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
+                        stage.getScene().snapshot(null), null), "png", capture.toFile());
+                Button close = (Button) stage.getScene().getRoot().lookup(".btn-secondary");
+                assertTrue(close.isCancelButton());
+                close.fire();
+                assertFalse(stage.isShowing());
+            } finally { stage.close(); }
+        });
+    }
+
+    @Test public void allFxmlViewsLoadWithSharedTheme() throws Exception {
+        onFx(() -> {
+            for (String name : List.of("about", "api-selection", "configure-keystore", "key-selection",
+                    "local-signing", "manage-keystores", "message", "message-no-button", "password-input",
+                    "pkcs11-params", "preferences", "product-selection", "provide-feedback", "save-keystore",
+                    "store-result", "unsupported-product")) {
+                FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/" + name + ".fxml"), I18n.bundle());
+                Parent root = loader.load();
+                try (View view = new View(root)) {
+                    assertEquals(name, javafx.scene.paint.Color.WHITE,
+                            ((Region) root).getBackground().getFills().get(0).getFill());
+                    if ("about".equals(name)) {
+                        assertNull(root.lookup(".title"));
+                    } else {
+                        assertTrue(name, root.lookup(".title") != null || root.lookup(".local-signing-title") != null);
+                    }
+                    for (Node node : root.lookupAll(".title")) {
+                        assertEquals(name, javafx.geometry.Pos.CENTER_LEFT, ((Label) node).getAlignment());
+                    }
+                    if ("about".equals(name)) { assertNull(((javafx.scene.layout.BorderPane) root).getCenter()); }
+                    if ("preferences".equals(name)) {
+                        Region form = (Region) root.lookup(".preferences-form");
+                        assertTrue(form.getBackground() == null || form.getBackground().getFills().isEmpty());
+                    }
+                    for (Node node : root.lookupAll(".form-container")) {
+                        assertEquals(name, javafx.scene.paint.Color.web("#f3f2fd"),
+                                ((Region) node).getBackground().getFills().get(0).getFill());
+                    }
+                    java.nio.file.Path capture = java.nio.file.Path.of("target", "theme-captures", name + ".png");
+                    java.nio.file.Files.createDirectories(capture.getParent());
+                    javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
+                            view.stage.getScene().snapshot(null), null), "png", capture.toFile());
+                }
+            }
+        });
+    }
+
     @Test public void localDeadlineKeepsExpiryAndChangesOnlyPresentation() throws Exception {
         onFx(() -> {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/local-signing.fxml"), I18n.bundle());

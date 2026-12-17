@@ -84,8 +84,7 @@ public class DssClientPromptWindow {
 		codeField.setAlignment(Pos.CENTER);
 		codeField.setPrefColumnCount(6);
 		codeField.setMaxWidth(220);
-		codeField.setStyle("-fx-font-size: 23.5pt; -fx-font-weight: bold; -fx-text-fill: #111111; "
-				+ "-fx-control-inner-background: #ffffff;");
+		codeField.getStyleClass().add("ui-code");
 		codeField.setOnMouseClicked(event -> codeField.selectAll());
 		return codeField;
 	}
@@ -111,7 +110,7 @@ public class DssClientPromptWindow {
 		root.setPadding(new Insets(18));
 		root.setMinWidth(420);
 		Label headerLabel = new Label(header);
-		headerLabel.setStyle("-fx-font-size: 13pt; -fx-font-weight: bold;");
+		headerLabel.getStyleClass().add("ui-heading");
 		headerLabel.setWrapText(true);
 		root.getChildren().add(headerLabel);
 		return root;
@@ -119,7 +118,7 @@ public class DssClientPromptWindow {
 
 	private HBox actions(Button... buttons) {
 		HBox actions = new HBox(10, buttons);
-		actions.setPadding(new Insets(8, 0, 0, 0));
+		actions.getStyleClass().add("btn-container");
 		return actions;
 	}
 
@@ -132,7 +131,7 @@ public class DssClientPromptWindow {
 		} else {
 			scene.setRoot(root);
 		}
-		stage.setTitle(title);
+		stage.setTitle("Esup-DSS-Client");
 		stage.sizeToScene();
 		stage.show();
         AccessKitWindow.attach(stage);

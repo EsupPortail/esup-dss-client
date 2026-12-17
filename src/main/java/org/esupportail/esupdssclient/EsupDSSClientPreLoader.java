@@ -67,7 +67,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 
 			final Alert alert = new Alert(preloaderMessage.getMessageType());
 			alert.getDialogPane().getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toExternalForm());
-			alert.setTitle(preloaderMessage.getTitle());
+			alert.setTitle("Esup-DSS-Client");
 			alert.setHeaderText(preloaderMessage.getHeaderText());
 			alert.setContentText(preloaderMessage.getContentText());
 			alert.showAndWait();
@@ -86,6 +86,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 			}
 			final StackPane background = createSplashContent(version);
 			final Scene splashScene = new Scene(background, 700, 300);
+			primaryStage.setTitle("Esup-DSS-Client");
 			primaryStage.setScene(splashScene);
 			primaryStage.initStyle(StageStyle.UNDECORATED);
 			primaryStage.setOnShown(event -> StageCentering.centerOnPointerScreen(primaryStage));
@@ -119,7 +120,7 @@ public class EsupDSSClientPreLoader extends Preloader {
 		// Display dialog
 		final Alert alert = new Alert(AlertType.WARNING);
 		alert.getDialogPane().getStylesheets().add(getClass().getResource("/styles/esupdssclient.css").toExternalForm());
-		alert.setTitle(resourceBundle.getString("preloader.error"));
+		alert.setTitle("Esup-DSS-Client");
 		alert.setHeaderText(MessageFormat.format(resourceBundle.getString("preloader.error.occurred"), getConfig().getApplicationName()));
 		alert.setContentText(resourceBundle.getString("contact.application.provider"));
 		

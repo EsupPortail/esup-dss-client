@@ -22,6 +22,14 @@ Les identifiants sont opaques et propres à l’association. Un inventaire ancie
 
 `local_pkcs12_add_request` porte une corrélation et les deux échéances habituelles. Le client ouvre sa procédure locale et enregistre la référence au fichier. `local_pkcs12_add_response` renvoie uniquement la corrélation et le `modeId` ; relancer ensuite la découverte. L’ajout ne signe rien et nécessite une action explicite dans le web.
 
+`local_keystores_manage_request` porte uniquement `type` et `correlationId`, après authentification et négociation de `local-signing-v1`. Exemple :
+
+```json
+{"type":"local_keystores_manage_request","correlationId":"manage-1"}
+```
+
+Le client ouvre la fenêtre locale existante de gestion des certificats logiciels enregistrés. Il répond `local_keystores_manage_response` avec la même corrélation après ouverture, sans chemin de fichier ni secret. Cette réponse ne signifie pas que la fenêtre a été fermée. Une signature, un ajout ou une ouverture en cours entraîne `client.busy` ; un échec d’ouverture entraîne `mode.unavailable`. Le rejeu d’une corrélation déjà traitée renvoie la réponse mémorisée sans rouvrir la fenêtre. La gestion ne signe rien ; après une suppression locale, relancer `local_modes_request` pour actualiser les modes disponibles. L’exclusivité est libérée après ouverture, la fenêtre reste utilisable comme depuis le menu local.
+
 `local_pkcs12_add_cancel` porte sa propre corrélation et `targetCorrelationId`. Il reçoit `local_pkcs12_add_cancel_ack` avec ces deux identifiants. L’ajout annulé produit séparément `user_cancel` avec sa corrélation initiale ; son expiration produit `session_expired`, sans `sessionId`. Une configuration déjà enregistrée n’est pas supprimée. Une réponse locale tardive ne peut pas enregistrer un ajout annulé.
 
 ## Signature et consentement
@@ -129,9 +137,8 @@ blanc et sa présentation propre.
 
 Les boutons communs sont plus compacts ; les zones de texte retrouvent un fond
 clair. Les cartes d'association réutilisent `wss-document-card`, sans style inline
-qui masquerait leur fond et leur bordure. Les styles locaux du code d'approbation,
-du lien d'association et des indicateurs de connexion restent nécessaires à leur
-lisibilité. Les bordures de focus communes sont conservées.
+qui masquerait leur fond et leur bordure. Les codes et liens d’association utilisent désormais des classes de la feuille
+commune ; les couleurs des indicateurs de connexion restent liées à leur état. Les bordures de focus communes sont conservées.
 
 La vue locale conserve ses identifiants, ses contrôles de validation et ses actions.
 Les empreintes sont présentées par blocs de quatre, sur une seule ligne avec défilement horizontal ; la copie
@@ -145,12 +152,13 @@ Aucun stepper client ni état supplémentaire n'est ajouté.
   erreur PIN (`target/wss-captures/local-compact.png`).
 - Tests : parcours locaux, copie des empreintes, délai normal / sous une minute /
   expiré / absent, focus, accessibilité, traductions et splash.
-- Les 16 FXML sont analysables en XML et leurs clés de texte existent dans le
-  bundle par défaut. Le chargement JavaFX effectif est exercé par les tests pour
-  la signature locale et les préférences ; ce contrôle statique ne remplace pas
-  l'ouverture de toutes les autres vues.
-- Sans inspection visuelle individuelle : les 15 autres vues FXML, les
-  confirmations documentaires de StandaloneUIDisplay, DssClientPromptWindow,
+- Les 16 FXML sont chargés en JavaFX avec la feuille commune ; les fonds blancs
+  et les cartes lavande sont contrôlés automatiquement. Les captures des vues
+  hors signature sont réalisées sans initialiser leur parcours métier.
+- Captures également examinées : préférences, configuration du magasin, sélection
+  du certificat (liste vide) et code d’approbation. Sans inspection visuelle
+  individuelle : les 12 autres vues FXML hors signature, les
+  confirmations documentaires de StandaloneUIDisplay,
   les dialogues DssClientSetupDialog, SystrayFallbackWindow et les alertes de
   démarrage. Le délai sous une minute est vérifié automatiquement et sur la capture locale.
 - Le FileChooser natif conserve le thème et les limites du système ; la CSS
@@ -159,3 +167,52 @@ Aucun stepper client ni état supplémentaire n'est ajouté.
 La retouche suivante rapproche la vue locale de la référence : fond blanc,
 cartes lavande (#f3f2fd), bordures gris violet (#cdd0e3), délai en pastille
 bleue (#dce4ff), titre et délai alignés, PIN sous les documents et actions en bas.
+
+Le thème est étendu aux autres surfaces JavaFX par la feuille commune : fond
+blanc, formulaires lavande, champs et listes arrondis, cartes d’association et
+fenêtre de repli harmonisées, actions positives vertes et annulation grise.
+Le test de la fenêtre d’approbation vérifie également le focus du code,
+sa copie exacte et la fermeture par le bouton d’annulation. Le splash illustré
+et les sélecteurs natifs conservent leur présentation propre.
+
+### Titres et ajustements des fenêtres
+
+La barre de titre porte « Esup-DSS-Client » dans les fenêtres de l’application,
+les alertes et le sélecteur de fichier. Chaque vue FXML, sauf À propos, dispose d’un titre
+principal aligné à gauche ; les dialogues gardent leur en-tête sur fond blanc.
+Le formulaire des préférences reste blanc, sans carte. Son titre est placé
+au-dessus de la grille, indépendamment de l’alignement des champs. Le conteneur
+vide d’À propos est supprimé : il produisait une bande lavande sans contenu.
+Le sélecteur conserve un contour de focus arrondi bleu et sa cellule ne masque
+plus les angles. Les champs et leurs interactions ne changent pas.
+
+Captures supplémentaires examinées : À propos, préférences et gestion des magasins
+(vues chargées sans données métier). Les décorations des barres de titre sont
+contrôlées par le système ; leur texte est vérifié sur la fenêtre de signature et
+la fenêtre d’approbation par les tests.
+
+### Ajout d’un certificat
+
+Le formulaire de sélection du magasin est limité à sa hauteur préférée et aligné
+en haut, avec des marges et deux colonnes. Le fond lavande ne s’étire plus dans
+l’espace libre. Dans la présentation de signature locale, l’instruction de choix
+du dispositif est masquée sur cette vue ; le compteur est masqué lorsque le total
+n’est pas encore connu. La provenance reste affichée. Les types de magasin,
+la sélection du fichier et l’activation des actions restent inchangés.
+
+La capture FXML de cette vue a été examinée ; le test vérifie que la carte reste
+compacte quand la fenêtre grandit. L’en-tête intégré au parcours d’ajout n’a pas
+fait l’objet d’une inspection visuelle avec un certificat réel.
+
+### Fenêtres auxiliaires pendant une signature
+
+Les opérations non bloquantes hors du contexte de signature utilisent la fenêtre
+auxiliaire, même lorsqu’une signature est active. Elles conservent leur taille et
+leurs actions habituelles et peuvent se fermer sans fermer la signature. Les
+adaptations du parcours de signature restent limitées à sa fenêtre.
+
+Le test de régression ouvre successivement À propos, Préférences et la gestion
+des certificats pendant l’attente du PIN, puis ferme la fenêtre auxiliaire. Il
+vérifie que la vue de signature, ses documents et l’état de ses contrôles sont
+conservés. Ce contrôle est automatique ; aucune nouvelle inspection visuelle
+manuelle n’a été effectuée pour cette correction de routage.

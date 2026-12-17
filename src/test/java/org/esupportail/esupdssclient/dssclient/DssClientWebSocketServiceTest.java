@@ -869,6 +869,95 @@ public class DssClientWebSocketServiceTest {
     }
 
     @Test
+    public void opensKeystoreManagementOnceAndReplaysResponse() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            String request = "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"manage\"}";
+            receive(context, request, true);
+            awaitSigning(context.service);
+            JsonObject response = lastSentMessage(context.webSocket);
+            assertEquals("local_keystores_manage_response", response.get("type").getAsString());
+            assertEquals("manage", response.get("correlationId").getAsString());
+            assertEquals(2, response.size());
+            receive(context, request, true);
+            verify(context.uiDisplay, times(1)).manageLocalKeystores(context.api);
+            assertEquals(response, lastSentMessage(context.webSocket));
+            receive(context, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"manage\",\"extra\":1}", true);
+            assertEquals("command.replay_conflict", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.api, never()).sign(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void keystoreOpeningExcludesConcurrentRequestsAcrossAssociations() throws Exception {
+        DssClientSigningCoordinator coordinator = new DssClientSigningCoordinator();
+        WebSocketContext first = contextWithoutSession(coordinator, "first");
+        WebSocketContext second = contextWithoutSession(coordinator, "second");
+        java.util.concurrent.CountDownLatch opening = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            doAnswer(invocation -> {
+                opening.countDown();
+                assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                return null;
+            }).when(first.uiDisplay).manageLocalKeystores(first.api);
+            receive(first, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"open\"}", true);
+            assertTrue(opening.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            String request = "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"busy\"}";
+            receive(first, request, true);
+            assertEquals("client.busy", lastSentMessage(first.webSocket).get("errorCode").getAsString());
+            receive(second, request, true);
+            assertEquals("client.busy", lastSentMessage(second.webSocket).get("errorCode").getAsString());
+            verify(second.uiDisplay, never()).manageLocalKeystores(any());
+            release.countDown();
+            awaitSigning(first.service);
+            receive(second, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"available\"}", true);
+            awaitSigning(second.service);
+            assertEquals("local_keystores_manage_response", lastSentMessage(second.webSocket).get("type").getAsString());
+        } finally {
+            release.countDown();
+            first.service.stop();
+            second.service.stop();
+        }
+    }
+
+    @Test
+    public void keystoreManagementRequiresAuthenticationAndNegotiation() throws Exception {
+        WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
+        try {
+            String request = "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"manage\"}";
+            setField(context.service, "authenticated", false);
+            receive(context, request, true);
+            assertEquals("client.not_authenticated", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            setField(context.service, "authenticated", true);
+            setField(context.service, "localSigningNegotiated", false);
+            receive(context, request, true);
+            assertEquals("protocol.unsupported", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.uiDisplay, never()).manageLocalKeystores(any());
+        } finally { context.service.stop(); }
+    }
+
+    @Test
+    public void keystoreManagementRefusesBusyClientAndReportsOpeningFailure() throws Exception {
+        WebSocketContext context = context();
+        try {
+            receive(context, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"busy\"}", true);
+            assertEquals("client.busy", lastSentMessage(context.webSocket).get("errorCode").getAsString());
+            verify(context.uiDisplay, never()).manageLocalKeystores(any());
+        } finally { context.service.stop(); }
+        WebSocketContext idle = contextWithoutSession(new DssClientSigningCoordinator(), "idle");
+        try {
+            doThrow(new IllegalStateException("local failure")).doNothing().when(idle.uiDisplay).manageLocalKeystores(idle.api);
+            receive(idle, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"failure\"}", true);
+            awaitSigning(idle.service);
+            assertEquals("mode.unavailable", lastSentMessage(idle.webSocket).get("errorCode").getAsString());
+            receive(idle, "{\"type\":\"local_keystores_manage_request\",\"correlationId\":\"retry\"}", true);
+            awaitSigning(idle.service);
+            assertEquals("local_keystores_manage_response", lastSentMessage(idle.webSocket).get("type").getAsString());
+        } finally { idle.service.stop(); }
+    }
+
+    @Test
     public void pkcs12AddPersistsOnceAndCanBeDiscoveredWithoutPath() throws Exception {
         WebSocketContext context = contextWithoutSession(new DssClientSigningCoordinator(), "device");
         try {

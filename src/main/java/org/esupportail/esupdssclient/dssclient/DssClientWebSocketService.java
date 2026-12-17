@@ -64,6 +64,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 	});
 
 	private volatile WebSocket webSocket;
+    private volatile boolean openingKeystores;
     private CompletableFuture<WebSocket> sending = CompletableFuture.completedFuture(null);
 	private volatile ScheduledFuture<?> heartbeat;
 	private volatile ScheduledFuture<?> reconnect;
@@ -416,7 +417,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
             send(Map.of("type", "protocol_capabilities_response", "correlationId", correlationId, "extensions", accepted));
             return true;
         }
-        boolean newCommand = List.of("local_modes_request", "local_pkcs12_add_request", "local_pkcs12_add_cancel", "session_result",
+        boolean newCommand = List.of("local_modes_request", "local_keystores_manage_request", "local_pkcs12_add_request", "local_pkcs12_add_cancel", "session_result",
                 "certificate_request", "sign_request", "cancel_session").contains(type);
         if (!newCommand) { return false; }
         if (!requireAuthenticated(message)) { return true; }
@@ -459,6 +460,9 @@ public class DssClientWebSocketService implements WebSocket.Listener {
                 catch (Exception exception) { sendError(correlationId, "mode.unavailable"); }
             });
             return true;
+        case "local_keystores_manage_request":
+            openLocalKeystores(correlationId);
+            return true;
         case "local_pkcs12_add_request":
             startPkcs12Add(message, correlationId);
             return true;
@@ -487,7 +491,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         String type = getString(response, "type");
         if (type == null) { return; }
         if (List.of("protocol_capabilities_response", "certificate_response", "sign_response", "local_modes_response", "local_pkcs12_add_response",
-                "local_pkcs12_add_cancel_ack", "session_result_ack", "error", "user_cancel", "session_expired").contains(type)
+                "local_keystores_manage_response", "local_pkcs12_add_cancel_ack", "session_result_ack", "error", "user_cancel", "session_expired").contains(type)
                 && !"command.replay_conflict".equals(getString(response, "errorCode"))) {
             localSigningProtocol.complete(getString(response, "correlationId"), response);
             if ("error".equals(type) && response.has("sessionId")) {
@@ -499,8 +503,30 @@ public class DssClientWebSocketService implements WebSocket.Listener {
         }
     }
 
+    private void openLocalKeystores(String correlationId) {
+        if (openingKeystores || addingPkcs12 != null || activeSession != null || cleaningSession
+                || !signingCoordinator.acquire(this)) {
+            sendError(correlationId, "client.busy");
+            return;
+        }
+        openingKeystores = true;
+        signingExecutor.execute(() -> {
+            try {
+                uiDisplay.manageLocalKeystores(api);
+                send(Map.of("type", "local_keystores_manage_response", "correlationId", correlationId));
+            } catch (RuntimeException exception) {
+                sendError(correlationId, "mode.unavailable");
+            } finally {
+                synchronized (this) {
+                    openingKeystores = false;
+                    signingCoordinator.release(this);
+                }
+            }
+        });
+    }
+
     private void startPkcs12Add(JsonObject message, String correlationId) {
-        if (addingPkcs12 != null || activeSession != null || cleaningSession || !signingCoordinator.acquire(this)) {
+        if (openingKeystores || addingPkcs12 != null || activeSession != null || cleaningSession || !signingCoordinator.acquire(this)) {
             sendError(correlationId, "client.busy");
             return;
         }
@@ -743,7 +769,7 @@ public class DssClientWebSocketService implements WebSocket.Listener {
 			sendError(correlationId, "session.invalid");
 			return;
 		}
-		if (activeSession != null || addingPkcs12 != null || cleaningSession) {
+		if (openingKeystores || activeSession != null || addingPkcs12 != null || cleaningSession) {
 			sendError(correlationId, "client.busy", null, sessionId);
 			return;
 		}

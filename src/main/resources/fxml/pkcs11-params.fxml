@@ -16,15 +16,15 @@
 
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<BorderPane prefHeight="220.0" prefWidth="300.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.Pkcs11ParamsController">
+<BorderPane prefHeight="280.0" prefWidth="300.0" xmlns="http://javafx.com/javafx/8" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.Pkcs11ParamsController">
 
-    <top>
+    <top><VBox><Label text="%pkcs11.params.title" styleClass="title" wrapText="true" maxWidth="Infinity"/>
 		<VBox BorderPane.alignment="CENTER">
 			<children>
 				<Label styleClass="message" text="%pkcs11.params.header" wrapText="true" />
 			</children>
 		</VBox>
-    </top>
+    </VBox></top>
 
 	<bottom>
 		<HBox styleClass="btn-container" BorderPane.alignment="CENTER">

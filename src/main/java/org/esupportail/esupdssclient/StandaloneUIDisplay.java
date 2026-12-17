@@ -13,6 +13,11 @@
  */
 package org.esupportail.esupdssclient;
 
+import org.esupportail.esupdssclient.api.flow.FutureOperationInvocation;
+import org.esupportail.esupdssclient.api.Match;
+import org.esupportail.esupdssclient.api.NewKeystore;
+import org.esupportail.esupdssclient.keystore.KeystoreProductAdapter;
+import java.util.concurrent.CompletableFuture;
 import org.esupportail.esupdssclient.api.PinStatus;
 import org.esupportail.esupdssclient.accessibility.AccessKitWindow;
 import eu.europa.esig.dss.token.PasswordInputCallback;
@@ -91,8 +96,8 @@ public class StandaloneUIDisplay implements UIDisplay {
         AccessKitWindow.install();
 		this.blockingContainer = new BorderPane();
 		this.nonBlockingContainer = new BorderPane();
-		this.blockingStage = createStage(true, null, blockingContainer);
-		this.nonBlockingStage = createStage(false, null, nonBlockingContainer);
+		this.blockingStage = createStage(true, blockingContainer);
+		this.nonBlockingStage = createStage(false, nonBlockingContainer);
 	}
 
 	private final ThreadLocal<java.util.function.BooleanSupplier> dssClientCancellation = new ThreadLocal<>();
@@ -135,12 +140,14 @@ public class StandaloneUIDisplay implements UIDisplay {
                 localSigningController.showInteraction(panel);
                 return;
             }
-			boolean useBlockingWindow = blockingOperation || dssClientSigningSessionActive;
+            boolean signingWindow = dssClientSigningSessionActive
+                    && (blockingOperation || localSigningRequest || cancellation != null);
+			boolean useBlockingWindow = blockingOperation || signingWindow;
 			Stage stage = useBlockingWindow ? blockingStage : nonBlockingStage;
 			BorderPane container = useBlockingWindow ? blockingContainer : nonBlockingContainer;
 			logger.info("Display " + panel + " in display " + this + " from Thread " + Thread.currentThread().getName());
 			logger.info("Loading ui " + panel + " in Stage " + stage);
-			if (dssClientSigningSessionActive) {
+			if (signingWindow) {
 				if (panel instanceof javafx.scene.layout.Region) {
 					((javafx.scene.layout.Region) panel).setPrefHeight(javafx.scene.layout.Region.USE_COMPUTED_SIZE);
 				}
@@ -153,13 +160,16 @@ public class StandaloneUIDisplay implements UIDisplay {
 				}
 			}
 			container.setCenter(panel);
-			stage.setTitle(StageHelper.getInstance().getTitle());
+            if (signingWindow && localSigningPresentation && localSigningController == null) {
+                refreshDssClientHeader();
+            }
+			stage.setTitle("Esup-DSS-Client");
 			configureDefaultCloseRequest(stage, useBlockingWindow);
-			if (!dssClientSigningSessionActive) {
+			if (!signingWindow) {
 				stage.sizeToScene();
 			}
 			stage.show();
-			if (!dssClientSigningSessionActive) {
+			if (!signingWindow) {
 				StageCentering.ensureVisible(stage);
 			}
 			stage.toFront();
@@ -167,9 +177,9 @@ public class StandaloneUIDisplay implements UIDisplay {
 		});
 	}
 
-	private Stage createStage(final boolean blockingStage, String title, BorderPane container) {
+	private Stage createStage(final boolean blockingStage, BorderPane container) {
 		final Stage newStage = new Stage();
-		newStage.setTitle(title);
+		newStage.setTitle("Esup-DSS-Client");
 		newStage.setAlwaysOnTop(true);
 		Scene scene = new Scene(container);
 		scene.getStylesheets().add(this.getClass().getResource("/styles/esupdssclient.css").toString());
@@ -221,7 +231,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 
 	@Override
 	public void close(final boolean blockingOperation) {
-		if (dssClientSigningSessionActive) {
+		if (blockingOperation && dssClientSigningSessionActive) {
 			logger.info("Keep DSS client signing window open while its session is active");
 			return;
 		}
@@ -473,6 +483,18 @@ public class StandaloneUIDisplay implements UIDisplay {
             Label origin = new Label(I18n.text("signing.origin", localSigningOrigin));
             origin.setWrapText(true);
             header.getChildren().add(0, origin);
+            if (blockingContainer.getCenter() != null
+                    && "configure-keystore".equals(blockingContainer.getCenter().getId())) {
+                Label keystoreOrigin = (Label) blockingContainer.getCenter().lookup("#keystore-origin");
+                if (keystoreOrigin != null) {
+                    keystoreOrigin.setText(origin.getText());
+                    keystoreOrigin.setVisible(true);
+                    keystoreOrigin.setManaged(true);
+                    header.getChildren().remove(origin);
+                }
+                header.getChildren().remove(instruction);
+                if (dssClientTotal == 0) { header.getChildren().remove(completed); }
+            }
         }
 		header.setPadding(new Insets(0, 14, 8, 14));
 		return header;
@@ -699,7 +721,7 @@ public class StandaloneUIDisplay implements UIDisplay {
 	@Override
 	public File displayFileChooser(ExtensionFilter... extensionFilters) {
 		final FileChooser fileChooser = new FileChooser();
-		fileChooser.setTitle(I18n.bundle("bundles/api").getString("fileChooser.title.openResourceFile"));
+		fileChooser.setTitle("Esup-DSS-Client");
 		fileChooser.getExtensionFilters().addAll(toJavaFXExtensionFilters(extensionFilters));
 		return fileChooser.showOpenDialog(blockingStage);
 	}
@@ -826,6 +848,7 @@ public class StandaloneUIDisplay implements UIDisplay {
                 blockingContainer.setTop(null);
                 blockingContainer.setLeft(null);
                 blockingContainer.setCenter(root);
+                blockingStage.setTitle("Esup-DSS-Client");
                 resetSigningWindowGeometry(blockingStage);
                 configureDefaultCloseRequest(blockingStage, true);
                 blockingStage.show();
@@ -928,6 +951,31 @@ public class StandaloneUIDisplay implements UIDisplay {
             blockingContainer.setCenter(content);
             blockingStage.show();
         });
+    }
+
+    /** Opens the existing non-blocking management view; called outside the JavaFX thread. */
+    public void manageLocalKeystores(EsupDSSClientAPI api) {
+        FutureOperationInvocation<Void> invocation = null;
+        for (Match match : api.matchingProductAdapters(new NewKeystore())) {
+            if (match.getAdapter() instanceof KeystoreProductAdapter) {
+                invocation = match.getAdapter().getExtensionSystrayMenuItem().getFutureOperationInvocation();
+                break;
+            }
+        }
+        if (invocation == null) {
+            throw new IllegalStateException("No local keystore adapter");
+        }
+        FutureOperationInvocation<Void> manageKeystoresInvocation = invocation;
+        CompletableFuture<Void> opened = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                manageKeystoresInvocation.call(operationFactory);
+                Platform.runLater(() -> opened.complete(null));
+            } catch (RuntimeException exception) {
+                opened.completeExceptionally(exception);
+            }
+        });
+        opened.join();
     }
 
     public Product addLocalPkcs12(EsupDSSClientAPI api, String origin,

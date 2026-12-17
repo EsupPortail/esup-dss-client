@@ -59,7 +59,7 @@ public class SystrayFallbackWindow {
 			final UserPreferences prefs, final DssClientConnectionManager dssClientConnectionManager) {
 		AccessKitWindow.install();
 		final AppConfig config = api.getAppConfig();
-		stage.setTitle(config.getApplicationName());
+		stage.setTitle("Esup-DSS-Client");
 		stage.setMinWidth(560);
 		stage.setMinHeight(360);
 		stage.setOnCloseRequest(event -> exitApplication());
@@ -80,7 +80,7 @@ public class SystrayFallbackWindow {
 
 		final VBox content = new VBox();
 		content.getStyleClass().add("fallback-content");
-		content.setAlignment(Pos.TOP_CENTER);
+		content.setAlignment(Pos.TOP_LEFT);
 		content.setSpacing(10);
 
 		final ImageView logo = createLogo();

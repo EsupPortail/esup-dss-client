@@ -14,10 +14,12 @@
  Consultez la Licence pour les autorisations et les restrictions linguistiques spécifiques relevant de la Licence.
 -->
 
+<?import javafx.scene.control.Label?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.ListView?>
 <?import javafx.scene.layout.*?>
 <BorderPane prefWidth="450.0" xmlns="http://javafx.com/javafx/8.0.171" xmlns:fx="http://javafx.com/fxml/1" fx:controller="org.esupportail.esupdssclient.view.ui.KeySelectionController">
+ <top><Label text="%key.selection.title" styleClass="title" wrapText="true" maxWidth="Infinity"/></top>
 
     <bottom>
         <HBox styleClass="btn-container" BorderPane.alignment="CENTER">

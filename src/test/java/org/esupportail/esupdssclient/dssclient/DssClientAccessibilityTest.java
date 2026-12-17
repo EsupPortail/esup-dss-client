@@ -60,6 +60,40 @@ public class DssClientAccessibilityTest {
     }
 
     @Test
+    public void keystoreTitlePrecedesOriginInLocalPresentation() throws Exception {
+        onFx(() -> {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/configure-keystore.fxml"), I18n.bundle());
+            Parent root = loader.load();
+            org.esupportail.esupdssclient.StandaloneUIDisplay display = new org.esupportail.esupdssclient.StandaloneUIDisplay();
+            Class<?> type = display.getClass();
+            java.lang.reflect.Field presentation = type.getDeclaredField("localSigningPresentation");
+            presentation.setAccessible(true);
+            presentation.setBoolean(display, true);
+            java.lang.reflect.Field provenance = type.getDeclaredField("localSigningOrigin");
+            provenance.setAccessible(true);
+            provenance.set(display, "https://example.org");
+            java.lang.reflect.Field containerField = type.getDeclaredField("blockingContainer");
+            containerField.setAccessible(true);
+            javafx.scene.layout.BorderPane container = (javafx.scene.layout.BorderPane) containerField.get(display);
+            container.setCenter(root);
+            java.lang.reflect.Method headerMethod = type.getDeclaredMethod("createDssClientStepper",
+                    org.esupportail.esupdssclient.StandaloneUIDisplay.DssClientSigningStep.class);
+            headerMethod.setAccessible(true);
+            Parent header = (Parent) headerMethod.invoke(display,
+                    org.esupportail.esupdssclient.StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
+            Label origin = (Label) root.lookup("#keystore-origin");
+            assertTrue(origin.isVisible());
+            assertTrue(origin.isManaged());
+            assertEquals(I18n.text("signing.origin", "https://example.org"), origin.getText());
+            VBox top = (VBox) ((javafx.scene.layout.BorderPane) root).getTop();
+            assertTrue(top.getChildren().indexOf(root.lookup(".title")) < top.getChildren().indexOf(origin));
+            assertFalse(header.getChildrenUnmodifiable().contains(origin));
+            headerMethod.invoke(display, org.esupportail.esupdssclient.StandaloneUIDisplay.DssClientSigningStep.CERTIFICATE);
+            assertEquals(1, root.lookupAll("#keystore-origin").size());
+        });
+    }
+
+    @Test
     public void keystoreRowsFitStyledControls() throws Exception {
         onFx(() -> {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/configure-keystore.fxml"), I18n.bundle());
@@ -74,6 +108,13 @@ public class DssClientAccessibilityTest {
                     select.localToParent(select.getLayoutBounds()).getMinY()
                             - type.localToParent(type.getLayoutBounds()).getMaxY() >= 18);
             assertTrue(select.getLayoutBounds().getHeight() >= select.minHeight(-1));
+            javafx.scene.layout.Region form = (javafx.scene.layout.Region) root.lookup("#keystore-form");
+            assertTrue("The certificate form must stay compact in a tall window", form.getHeight() < 200);
+            assertTrue("The form must remain above the empty space", form.getLayoutY() < 240);
+            double compactHeight = form.getHeight();
+            ((javafx.scene.layout.Region) root).resize(620, 1200);
+            root.layout();
+            assertEquals(compactHeight, form.getHeight(), 0.001);
         });
     }
 

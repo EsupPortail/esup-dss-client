@@ -56,7 +56,7 @@ public class LocalSigningController {
         progress.managedProperty().bind(progress.visibleProperty());
         updatePinStatus(null);
         secret.textProperty().addListener((observable, previous, value) -> {
-            if (password != null && !password.isDone() && !ended) {
+            if (!ended && !secret.isDisabled() && secretArea.isVisible()) {
                 sign.setDisable(value.isEmpty());
             }
         });
@@ -106,7 +106,13 @@ public class LocalSigningController {
     public void begin(List<List<DssClientDocument>> groups, String provenance, Runnable cancellation) {
         this.cancellation = cancellation;
         origin.setText(I18n.text("signing.origin", provenance));
-        count.setText(I18n.text("signing.documents.count", groups.size(), groups.stream().mapToInt(List::size).sum()));
+        int documentCount = groups.stream().mapToInt(List::size).sum();
+        count.setText(I18n.text("signing.documents.count", groups.size(), documentCount));
+        if (documentCount == 1) {
+            sign.setText(I18n.text("signing.local.sign.document"));
+        } else {
+            sign.setText(I18n.text("signing.local.sign"));
+        }
         completed.setText(I18n.text("signing.local.computed", 0, groups.size()));
         for (int index = 0; index < groups.size(); index++) {
             Label heading = new Label(I18n.text("signing.documents.group", index + 1));
@@ -254,7 +260,7 @@ public class LocalSigningController {
             secretArea.setManaged(!secretProvided);
             status.setText(I18n.text("signing.local.ready"));
             progress.setVisible(false);
-            sign.setDisable(false);
+            sign.setDisable(!secretProvided && secret.getText().isEmpty());
             if (secretProvided) { sign.requestFocus(); }
             else { focusSecret(); }
         });
