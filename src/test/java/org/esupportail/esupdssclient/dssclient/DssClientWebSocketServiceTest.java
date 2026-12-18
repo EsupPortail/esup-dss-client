@@ -806,6 +806,7 @@ public class DssClientWebSocketServiceTest {
 			JsonObject response = lastSentMessage(context.webSocket);
 			assertEquals("session_expired", response.get("type").getAsString());
 			assertEquals("certificate-1", response.get("correlationId").getAsString());
+			awaitSigning(context.service);
 			sendCertificateRequest(context);
 			assertEquals("certificate_response", lastSentMessage(context.webSocket).get("type").getAsString());
 		} finally {
@@ -842,6 +843,8 @@ public class DssClientWebSocketServiceTest {
 			verify(context.uiDisplay, times(1)).finishDssClientSigningSession();
 			released.countDown();
 			request.get(5, java.util.concurrent.TimeUnit.SECONDS);
+			// Cancellation queues cleanup behind the blocked request and its existing barrier.
+			awaitSigning(context.service);
 			verify(context.api, never()).getCertificate(any());
 			when(context.uiDisplay.confirmLocalSigning()).thenReturn(true);
 			sendCertificateRequest(context);
